@@ -19,6 +19,12 @@ let enrollStream=null,modelsReady=false;
 let scheduleBlankDraft=true;
 let scheduleMode='create';
 let scheduleModeInitialized=false;
+let scheduleSaveInProgress=false;
+let scheduleCleanupInProgress=false;
+let scheduleMutationVersion=0;
+let scheduleActionMessage="";
+let scheduleCleanupAttempted="";
+let scheduleCleanupError="";
 let scheduleEditingWeek="";
 let scheduleDraftActive=false;
 let scheduleDraftWeek="";
@@ -249,7 +255,7 @@ function wrapTableScroll(id){
  wrap.appendChild(t);
 }
 function wrapAllTableScrolls(){
- ['overviewAttendance','employeeTable','attendanceTable','salesTable','payrollTable','payrollDailyTable','reportOutput','reportMonthlyEmployees','topSalesToday','employeeTypeSummary','recentSales'].forEach(wrapTableScroll);
+ ['overviewAttendance','employeeTable','attendanceTable','salesTable','payrollTable','reportOutput','reportMonthlyEmployees','topSalesToday','employeeTypeSummary','recentSales'].forEach(wrapTableScroll);
 }
 
 function attendanceForEmployeeDate(employeeId,date){
@@ -573,6 +579,96 @@ function savedScheduleWeeks(){
  });
  return [...keys].sort();
 }
+function previousSavedScheduleWeek(target){
+ return savedScheduleWeeks().filter(week=>week<target).pop()||"";
+}
+function renderReusePreviousSchedule(){
+ const btn=$("reusePreviousSchedule"),hint=$("reusePreviousScheduleHint");
+ if(!btn||!hint)return;
+ btn.hidden=scheduleMode!=="create";
+ const target=mondayOfWeek($("scheduleWeekOf")?.value||today());
+ const source=previousSavedScheduleWeek(target);
+ btn.disabled=scheduleSaveInProgress||!source||hasSavedScheduleForWeek(target);
+ hint.textContent=hasSavedScheduleForWeek(target)?"This week is already saved. Use EDIT to update it.":source?"Copy from "+prettyScheduleDate(source)+" – "+prettyScheduleDate(addDaysISO(source,6))+". You can edit before saving.":"No previous saved week available.";
+}
+function buildPreviousScheduleDraft(source){
+ const draft={};
+ for(const employee of rosterEmployees()){
+   const schedule=scheduleForEmployee(employee,source,false);
+   const days={};
+   for(const day of WEEKDAYS){if(schedule[day])days[day]=schedule[day];}
+   if(Object.keys(days).length)draft[String(employee.id)]=days;
+ }
+ return draft;
+}
+function reusePreviousSchedule(){
+ if(scheduleMode!=="create"||scheduleSaveInProgress)return;
+ const target=mondayOfWeek($("scheduleWeekOf")?.value||today());
+ const source=previousSavedScheduleWeek(target);
+ const modal=$("scheduleReusePreview");
+ if(!source||hasSavedScheduleForWeek(target)||!modal||modal.open)return;
+ const draft=buildPreviousScheduleDraft(source);
+ const assignments=Object.values(draft).flatMap(days=>Object.values(days));
+ const existing=scheduleDraftForWeek(target);
+ const hasAssignments=existing&&Object.entries(existing).some(([id,days])=>id!=="__slots"&&days&&Object.values(days).some(Boolean));
+ modal.dataset.source=source;modal.dataset.target=target;
+ $("schedulePreviewSource").textContent=prettyScheduleDate(source)+" – "+prettyScheduleDate(addDaysISO(source,6));
+ $("schedulePreviewTarget").textContent=prettyScheduleDate(target)+" – "+prettyScheduleDate(addDaysISO(target,6));
+ $("schedulePreviewStats").textContent=Object.keys(draft).length+" employees • "+assignments.filter(site=>site!=="off").length+" site assignments • "+assignments.filter(site=>site==="off").length+" days off";
+ $("schedulePreviewWarning").hidden=!hasAssignments;
+ modal.showModal();
+}
+function cancelPreviousSchedulePreview(){
+ const modal=$("scheduleReusePreview");
+ if(modal?.open)modal.close();
+}
+function previewPreviousSchedule(){
+ const modal=$("scheduleReusePreview");
+ if(!modal?.open||scheduleSaveInProgress||scheduleMode!=="create")return;
+ const {source,target}=modal.dataset;
+ if(target!==mondayOfWeek($("scheduleWeekOf")?.value||today())||source!==previousSavedScheduleWeek(target)||hasSavedScheduleForWeek(target)){
+   modal.close();alert("The saved weeks changed. Open Schedule Preview again.");return;
+ }
+ const draft=buildPreviousScheduleDraft(source);
+ state.scheduleDrafts=state.scheduleDrafts||{};
+ state.scheduleDrafts[target]=draft;
+ scheduleDraftActive=true;scheduleDraftWeek=target;scheduleBlankDraft=false;
+ rosterEditContext="";rosterEditSlots=null;
+ persistScheduleDrafts();persistScheduleUiState();cacheState();
+ modal.close();
+ renderSchedules();
+}
+async function cleanupOldScheduleWeeks(force=false){
+ const weeks=savedScheduleWeeks();
+ const signature=weeks.join("|");
+ if(weeks.length<=4||scheduleCleanupInProgress||scheduleSaveInProgress||(!force&&scheduleCleanupAttempted===signature))return;
+ if(!window.BigGuysCloud?.isAdmin?.())return;
+ scheduleCleanupAttempted=signature;scheduleCleanupError="";scheduleCleanupInProgress=true;
+ const mutationAtStart=scheduleMutationVersion;
+ renderSavedScheduleWeeks();
+ try{
+   if(!window.BigGuysCloud?.pruneScheduleWeeks)throw new Error("Refresh to load the latest schedule update.");
+   const fresh=await window.BigGuysCloud.pruneScheduleWeeks();
+   if(!Array.isArray(fresh?.employees))throw new Error("Firebase cleanup was not confirmed.");
+   // A newer explicit save/delete takes precedence over the cleanup response.
+   // Firestore transactions serialize conflicting changes; listeners reconcile the UI.
+   if(mutationAtStart!==scheduleMutationVersion)return;
+   state.employees=fresh.employees;
+   const remaining=savedScheduleWeeks();
+   if(scheduleMode==="scheduled"&&!remaining.includes(mondayOfWeek($("scheduleWeekOf")?.value||today()))){
+     const newest=remaining.at(-1)||mondayOfWeek(today());
+     scheduleEditingWeek="";scheduleSelectedDate=newest;state.scheduleWeekOf=newest;scheduleBlankDraft=true;
+     if($("scheduleWeekOf"))$("scheduleWeekOf").value=newest;
+   }
+   cacheState();persistScheduleUiState();
+ }catch(err){
+   console.error("Old schedule cleanup failed",err);
+   scheduleCleanupError=/resource-exhausted|quota exceeded/i.test(String(err?.code||"")+" "+String(err?.message||err))?"Firebase quota exceeded. Older weeks are still saved. Retry when quota is available.":"Cleanup failed: "+String(err?.message||err);
+ }finally{
+   scheduleCleanupInProgress=false;
+   renderSchedules();
+ }
+}
 function nextCreateScheduleWeek(){
  const weeks=savedScheduleWeeks();
  if(!weeks.length)return mondayOfWeek(today());
@@ -589,8 +685,12 @@ function setScheduleMode(mode){
  $("scheduleCreatePanel")?.classList.toggle("hidden",scheduleMode!=="create");
  $("scheduleScheduledPanel")?.classList.toggle("hidden",scheduleMode!=="scheduled");
  if(scheduleMode==="scheduled")renderSavedScheduleWeeks();
+ renderReusePreviousSchedule();
+ const saveBtn=$("saveRosterSchedule");
+ if(saveBtn){saveBtn.disabled=scheduleSaveInProgress || (scheduleMode==="scheduled"&&!scheduleEditingWeek);}
 }
 function createNewSchedule(){
+ if(scheduleSaveInProgress)return;
  if(scheduleMode==="create" && $("scheduleRoster")) captureCurrentScheduleDraft(state.scheduleWeekOf||$("scheduleWeekOf")?.value||today());
  scheduleEditingWeek="";
  const week=nextCreateScheduleWeek();
@@ -603,7 +703,7 @@ function createNewSchedule(){
  scheduleBlankDraft=!scheduleDraftForWeek(week);
  scheduleModeInitialized=true;
  setScheduleMode("create");
- const saveBtn=$("saveRosterSchedule"); if(saveBtn)saveBtn.textContent="SAVE SCHEDULE";
+ const saveBtn=$("saveRosterSchedule"); if(saveBtn){saveBtn.textContent="SAVE SCHEDULE";saveBtn.disabled=scheduleSaveInProgress;}
  renderScheduleRoster();
  renderSavedScheduleWeeks();
 }
@@ -611,13 +711,20 @@ function createNewSchedule(){
 function renderSavedScheduleWeeks(){
  const root=$("scheduleSavedWeeks"); if(!root)return;
  const weeks=savedScheduleWeeks();
+ const cleanupStatus=$("scheduleCleanupStatus"),cleanupButton=$("retryScheduleCleanup"),cleanupMessage=$("scheduleCleanupMessage");
+ if(cleanupStatus&&cleanupButton&&cleanupMessage){
+   cleanupStatus.hidden=weeks.length<=4;
+   cleanupButton.disabled=scheduleSaveInProgress||scheduleCleanupInProgress;
+   cleanupMessage.textContent=scheduleCleanupError||((scheduleSaveInProgress||scheduleCleanupInProgress)?"Updating schedules…":(weeks.length-4)+" old schedule(s) need removal. Only the four newest weeks will remain.");
+ }
  if(!weeks.length){
    root.innerHTML='<div class="schedule-empty-saved"><strong>No saved schedules yet.</strong><span>Create a schedule, assign employees, then click SAVE SCHEDULE.</span></div>';
    return;
  }
  const current=mondayOfWeek($("scheduleWeekOf")?.value||today());
- root.innerHTML='<div class="saved-weeks-heading"><strong>Saved weeks</strong><span>Choose EDIT to load that saved week into the table below.</span></div><div class="saved-weeks-list">'+weeks.slice().reverse().map(w=>`<div class="saved-week-item ${w===current?'active':''}"><button type="button" class="saved-week-btn" data-week="${w}"><span>${prettyScheduleDate(w)} – ${prettyScheduleDate(addDaysISO(w,6))}</span><small>EDIT</small></button><button type="button" class="saved-week-delete" data-delete-week="${w}" title="Delete saved schedule">DELETE</button></div>`).join('')+'</div>';
+ root.innerHTML='<div class="saved-weeks-heading"><strong>Saved weeks</strong><span>Choose EDIT to load that saved week into the table below.</span></div><div class="saved-weeks-list">'+weeks.slice().reverse().map(w=>`<div class="saved-week-item ${w===current?'active':''}"><button type="button" class="saved-week-btn" data-week="${w}" ${scheduleSaveInProgress?"disabled":""}><span>${prettyScheduleDate(w)} – ${prettyScheduleDate(addDaysISO(w,6))}</span><small>EDIT</small></button><button type="button" class="saved-week-delete" data-delete-week="${w}" title="Delete saved schedule" ${scheduleSaveInProgress?"disabled":""}>DELETE</button></div>`).join('')+'</div>';
  root.querySelectorAll('.saved-week-btn').forEach(btn=>btn.addEventListener('click',async()=>{
+   if(scheduleSaveInProgress)return;
    const week=mondayOfWeek(btn.dataset.week||today());
    if(!hasSavedScheduleForWeek(week)){
      alert("That saved week is no longer available. Refreshing the saved schedule list.");
@@ -643,23 +750,17 @@ function renderSavedScheduleWeeks(){
  }));
  root.querySelectorAll('.saved-week-delete').forEach(btn=>btn.addEventListener('click',async()=>{
    const week=btn.dataset.deleteWeek;
-   if(!week)return;
+   if(!week||scheduleSaveInProgress)return;
    if(!confirm(`Delete the saved schedule for ${prettyScheduleDate(week)} – ${prettyScheduleDate(addDaysISO(week,6))}? This removes only that weekly schedule, not attendance, sales, payroll, employees, or faces.`))return;
+   scheduleSaveInProgress=true;scheduleMutationVersion++;renderSavedScheduleWeeks();
    try{
-     let fresh=null;
-     if(window.BigGuysCloud?.deleteScheduleWeek){
-       fresh=await window.BigGuysCloud.deleteScheduleWeek(week);
-     }
+     if(!window.BigGuysCloud?.deleteScheduleWeek)throw new Error("Firebase schedule deletion is unavailable. Please reload and try again.");
+     const fresh=await window.BigGuysCloud.deleteScheduleWeek(week);
      // Firebase is authoritative. Use the fresh cloud result instead of
      // locally guessing which employee documents changed.
-     if(fresh?.employees) state.employees=fresh.employees;
-     else {
-       state.employees=state.employees.map(e=>{
-         const weekly=e?.weeklySchedules&&typeof e.weeklySchedules==="object"?{...e.weeklySchedules}:{};
-         delete weekly[week];
-         return {...e,weeklySchedules:weekly};
-       });
-     }
+     if(!Array.isArray(fresh?.employees))throw new Error("Firebase deletion was not confirmed.");
+     state.employees=fresh.employees;
+     scheduleCleanupError="";
      clearScheduleDraft(week);
      if(scheduleEditingWeek===week)scheduleEditingWeek="";
      const current=mondayOfWeek($("scheduleWeekOf")?.value||today());
@@ -674,11 +775,19 @@ function renderSavedScheduleWeeks(){
      persistScheduleUiState();
      renderSchedules();
      alert(`Schedule deleted for the week of ${prettyScheduleDate(week)}.`);
-   }catch(err){console.error("Schedule delete failed",err);alert(`Unable to delete schedule: ${err?.code||err?.message||err}`);}
+   }catch(err){console.error("Schedule delete failed",err);alert(/resource-exhausted|quota exceeded/i.test(String(err?.code||"")+" "+String(err?.message||err))?"Firebase usage quota exceeded. No deletion was confirmed. Check Firebase Usage/Billing and try again when quota is available.":`Unable to delete schedule: ${err?.code||err?.message||err}`);}finally{scheduleSaveInProgress=false;renderSchedules();}
  }));
 }
 
+function renderScheduleActionNote(){
+ const note=$("scheduleActionNote");if(!note)return;
+ const cloud=window.BigGuysCloud?.getStatus?.()||{};
+ const quota=/resource-exhausted|quota exceeded/i.test(String(cloud.lastSyncError?.code||"")+" "+String(cloud.lastSyncError?.message||cloud.error?.message||"")+" "+scheduleCleanupError);
+ const message=scheduleActionMessage||(quota?"Firebase quota exceeded. You can prepare a draft, but saving and deletion require available quota.":"");
+ note.textContent=message;note.hidden=!message;
+}
 function renderSchedules(){
+ renderScheduleActionNote();
  restoreScheduleUiState();
  const weekInput=$("scheduleWeekOf");
  if(weekInput && !weekInput.value)weekInput.value=scheduleSelectedDate||state.scheduleWeekOf||today();
@@ -699,7 +808,7 @@ function renderSchedules(){
  renderSavedScheduleWeeks();
  setScheduleMode(scheduleMode);
  const saveBtn=$("saveRosterSchedule");
- const canEdit=scheduleMode==="create" || (scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf&&hasSavedScheduleForWeek(weekOf));
+ const canEdit=!scheduleSaveInProgress && (scheduleMode==="create" || (scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf&&hasSavedScheduleForWeek(weekOf)));
  if(saveBtn){saveBtn.textContent=scheduleMode==="scheduled"?"UPDATE SCHEDULE":"SAVE SCHEDULE";saveBtn.disabled=!canEdit;}
  renderScheduleRoster();
  persistScheduleUiState();
@@ -736,7 +845,7 @@ function confirmScheduleSave(weekOf,updating){
   const yes=document.getElementById("scheduleSaveConfirmYes");
   const no=document.getElementById("scheduleSaveConfirmNo");
   if(title)title.textContent=updating?"Update this schedule?":"Save this schedule?";
-  if(detail)detail.textContent="Are you sure you want to "+(updating?"update":"save")+" the schedule for the week of "+prettyScheduleDate(weekOf)+"? ";
+  if(detail)detail.textContent="Are you sure you want to "+(updating?"update":"save")+" the schedule for the week of "+prettyScheduleDate(weekOf)+"? Only the four latest saved weeks will be retained." ;
   if(yes)yes.textContent=updating?"Yes, Update Schedule":"Yes, Save Schedule";
   modal.hidden=false;
   const oldFocus=document.activeElement;
@@ -746,12 +855,17 @@ function confirmScheduleSave(weekOf,updating){
  });
 }
 async function saveRosterSchedule(){
+ if(scheduleSaveInProgress)return;
  const weekOf=mondayOfWeek($("scheduleWeekOf")?.value||today());
- const assignments=scheduleRosterAssignments();
  const updating=scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf;
  if(scheduleMode==="scheduled"&&!updating){alert("Click EDIT on a saved week before updating it.");return;}
- if(!await confirmScheduleSave(weekOf,updating))return;
+ scheduleSaveInProgress=true;
  try{
+   if(!await confirmScheduleSave(weekOf,updating))return;
+   scheduleMutationVersion++;
+   scheduleActionMessage="Saving schedule to Firebase…";renderScheduleActionNote();
+   if($("saveRosterSchedule"))$("saveRosterSchedule").disabled=true;
+   if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
    const duplicateDays=[];
    WEEKDAYS.forEach(day=>{
      const seen=new Set();
@@ -783,16 +897,10 @@ async function saveRosterSchedule(){
      const scheduleMap={};
      employees.forEach(employee=>{scheduleMap[String(employee.id)]=employee.weeklySchedules?.[weekOf]||{};});
      const fresh=await window.BigGuysCloud.saveScheduleWeek(weekOf,scheduleMap);
-     if(fresh?.employees) state.employees=fresh.employees;
-     else state.employees=employees;
+     if(!Array.isArray(fresh?.employees))throw new Error("Firebase schedule save was not confirmed.");
+     state.employees=fresh.employees;
    }else{
-     for(const employee of employees){
-       const original=state.employees.find(x=>String(x.id)===String(employee.id));
-       if(JSON.stringify(original?.weeklySchedules||{})!==JSON.stringify(employee.weeklySchedules||{})){
-         if(window.BigGuysCloud?.saveEmployee) await window.BigGuysCloud.saveEmployee(employee);
-       }
-     }
-     state.employees=employees;
+     throw new Error("Firebase schedule saving is unavailable. Please reload and try again.");
    }
    state.scheduleWeekOf=weekOf;
    clearScheduleDraft(weekOf);
@@ -804,6 +912,7 @@ async function saveRosterSchedule(){
    persistScheduleUiState();
    cacheState();
    renderSchedules();renderAttendanceAdmin(attendanceDateValue());renderPayroll();refresh();
+   scheduleActionMessage="";
    showScheduleSavedNotice(weekOf);
  }catch(err){
   console.error("Roster schedule save failed",err);
@@ -822,7 +931,14 @@ async function saveRosterSchedule(){
     $("loginError").textContent="Your admin session needs to be verified. Please sign in again; your unsaved schedule selections are retained on this page.";
     return;
   }
-  alert(`Unable to save schedule: ${message}`);
+  if(/resource-exhausted|quota exceeded/i.test(String(err?.code||"")+" "+message)){
+    scheduleActionMessage="Firebase quota exceeded. Your draft is retained. Try again once Firebase quota is available.";
+    alert(scheduleActionMessage);
+  }else {scheduleActionMessage=`Save not confirmed: ${message}. Your draft is retained.`;alert(scheduleActionMessage);}
+ }finally{
+   if(scheduleActionMessage==="Saving schedule to Firebase…")scheduleActionMessage="";
+   scheduleSaveInProgress=false;
+   renderSchedules();
  }
 }
 function renderScheduleRoster(){
@@ -1033,7 +1149,7 @@ function showAdminDashboard(){
 }
 function startAdminCloudSync(){
  BigGuysCloud.init(state,remote=>{
-  state=remote;cacheState();scheduleModeInitialized=false;refresh();cleanupExpiredScheduleWeeks();
+  const drafts=preserveScheduleDrafts();state=remote;state.scheduleDrafts=drafts;cacheState();scheduleModeInitialized=false;refresh();renderSchedules();void cleanupOldScheduleWeeks();
  },'admin').catch(err=>console.error("Background Firestore sync failed:",err));
 }
 async function restoreAdminSession(){
@@ -1318,7 +1434,15 @@ function renderPayroll(){
    daily.push([date,e.name,statusBadge(a.status),money(sales),`${Math.round(rate*100)}%`,money(dailyPay),money(running[e.id])]);
  }));
  daily.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
- if($("payrollDailyTable"))$("payrollDailyTable").innerHTML=daily.length?table(daily,["Date","Employee","Status","Sales","Commission %","Daily Pay","Accumulated"]):'<p class="muted">No actual work / attendance records for this month.</p>';
+ const dailyHost=$("payrollDailyTable");
+ if(dailyHost){
+   const nextMarkup=daily.length?table(daily,["Date","Employee","Status","Sales","Commission %","Daily Pay","Accumulated"]):'<p class="muted">No actual work / attendance records for this month.</p>';
+   const sameMonth=dailyHost.dataset.month===month;
+   const top=sameMonth?dailyHost.scrollTop:0,left=sameMonth?dailyHost.scrollLeft:0;
+   if(dailyHost.innerHTML!==nextMarkup)dailyHost.innerHTML=nextMarkup;
+   dailyHost.dataset.month=month;
+   dailyHost.scrollTop=top;dailyHost.scrollLeft=left;
+ }
 }
 function renderEmployeeDtr(id){
  const box=$("employeeDtrProfile"); if(!box)return;
@@ -1578,6 +1702,8 @@ $("scheduleWeekOf")?.addEventListener("change",()=>{
     scheduleBlankDraft=true;
  }else{
    scheduleEditingWeek="";
+   scheduleDraftActive=!!scheduleDraftForWeek(weekOf);scheduleDraftWeek=scheduleDraftActive?weekOf:"";
+   scheduleDraftActive=!!scheduleDraftForWeek(weekOf);scheduleDraftWeek=scheduleDraftActive?weekOf:"";
    scheduleBlankDraft=!scheduleDraftForWeek(weekOf);
  }
  renderSchedules();
@@ -1585,6 +1711,10 @@ $("scheduleWeekOf")?.addEventListener("change",()=>{
 });
 $("scheduleModeCreate")?.addEventListener("click",createNewSchedule);
 $("createAnotherSchedule")?.addEventListener("click",createNewSchedule);
+$("reusePreviousSchedule")?.addEventListener("click",reusePreviousSchedule);
+$("schedulePreviewCancel")?.addEventListener("click",cancelPreviousSchedulePreview);
+$("schedulePreviewApply")?.addEventListener("click",previewPreviousSchedule);
+$("retryScheduleCleanup")?.addEventListener("click",()=>cleanupOldScheduleWeeks(true));
 $("scheduleModeScheduled")?.addEventListener("click",()=>{
  if(scheduleMode==="create" && $("scheduleRoster")) captureCurrentScheduleDraft(state.scheduleWeekOf||$("scheduleWeekOf")?.value||today());
  // Opening the Scheduled category is a list view. Do not load a week until
@@ -1607,7 +1737,7 @@ if($("attendanceDate"))$("attendanceDate").value=today();
 renderSchedules();
 ensureAutomaticAbsences();
 let salesDayKey=today();setInterval(()=>{const d=today();if(d!==salesDayKey){salesDayKey=d;ensureAutomaticAbsences();if($("salesViewDate"))$("salesViewDate").value=d;if(!$('sales').classList.contains('hidden'))renderSalesPage('daily');}},1000);
-setInterval(()=>{if(!$("dashboard")?.classList.contains("hidden"))cleanupExpiredScheduleWeeks();},86400000);
+
 $("payrollMonth").value=today().slice(0,7);
 
 function updateAdminClock(){
@@ -1620,21 +1750,6 @@ function updateAdminClock(){
  if($("rightDate"))$("rightDate").textContent=date;
  if($("headerDay"))$("headerDay").textContent=day;
  if($("headerDate"))$("headerDate").textContent=long;
-}
-async function cleanupExpiredScheduleWeeks(){
- if(!window.BigGuysCloud?.cleanupExpiredSchedules)return;
- const currentWeek=mondayOfWeek(today());
- const cutoff=addDaysISO(currentWeek,-28);
- try{
-   const result=await window.BigGuysCloud.cleanupExpiredSchedules(cutoff);
-   if(result){
-     state=result;
-     cacheState();
-     renderSchedules();
-   }
- }catch(err){
-   console.warn("Old schedule cleanup skipped:",err);
- }
 }
 function startClock(){
  clearInterval(window.bigGuysClock);
@@ -1681,5 +1796,5 @@ $("salesChartPeriod")?.addEventListener("change",refreshDashboardCharts);$("carw
 $("mobileMenu")?.addEventListener("click",()=>$("adminSidebar")?.classList.toggle("open"));
 document.addEventListener("click",ev=>{const side=$("adminSidebar"),btn=$("mobileMenu");if(window.innerWidth<=950&&side?.classList.contains("open")&&!side.contains(ev.target)&&!btn?.contains(ev.target))side.classList.remove("open");});
 
-setInterval(()=>{const el=$("cloudStatus");if(!el)return;const c=window.BIGGUYS_CLOUD||{};if(c.ready&&c.lastSyncError)el.textContent="Cloud sync: ERROR — "+(c.lastSyncError.message||"write/read failed");else if(c.ready)el.textContent="Cloud sync: CONNECTED to Firebase";else if(c.status==="error")el.textContent="Cloud sync: ERROR — "+(c.error?.message||c.lastSyncError?.message||"Firebase connection failed");else if(c.status==="authenticated")el.textContent="Cloud sync: authenticated — starting Firestore…";else el.textContent=window.BigGuysCloud?.configured?"Cloud sync: waiting for Admin login":"Cloud sync: local mode";},1000);
+setInterval(()=>{renderScheduleActionNote();const el=$("cloudStatus");if(!el)return;const c=window.BIGGUYS_CLOUD||{};if(c.ready&&c.lastSyncError)el.textContent="Cloud sync: ERROR — "+(c.lastSyncError.message||"write/read failed");else if(c.ready)el.textContent="Cloud sync: CONNECTED to Firebase";else if(c.status==="error")el.textContent="Cloud sync: ERROR — "+(c.error?.message||c.lastSyncError?.message||"Firebase connection failed");else if(c.status==="authenticated")el.textContent="Cloud sync: authenticated — starting Firestore…";else el.textContent=window.BigGuysCloud?.configured?"Cloud sync: waiting for Admin login":"Cloud sync: local mode";},1000);
 
