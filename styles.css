@@ -269,3 +269,7 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 
 .schedule-action-note{margin:8px 0;padding:9px 12px;border:1px solid #73542f;background:#2c2216;color:#f1d4ab;border-radius:8px;font-size:12px;line-height:1.5}
 .schedule-action-note[hidden]{display:none!important}
+
+.schedule-preview-dates label{display:block;font-size:10px;color:#90a9bd;margin-bottom:7px}
+#schedulePreviewSource{width:100%;min-width:0;border:1px solid #466987;border-radius:7px;padding:8px;color:#e1effb;background:#10263a;font-size:12px;cursor:pointer}
+#schedulePreviewApply:disabled{opacity:.5;cursor:not-allowed}
