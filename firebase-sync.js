@@ -6,7 +6,7 @@
   const ATTENDANCE_START_DATE='2026-11-03';
   const cfg=window.BIGGUYS_FIREBASE_CONFIG||{};
   const configured=!!(cfg.apiKey&&cfg.authDomain&&cfg.projectId&&cfg.appId);
-  let db=null,auth=null,readyPromise=null,unsubscribers=[],refreshTimer=null;
+  let db=null,auth=null,readyPromise=null,unsubscribers=[];
   const C={employees:'bigguys_employees',faces:'bigguys_faces',attendance:'bigguys_attendance',sales:'bigguys_sales',reports:'bigguys_reports'};
   const normalizeFaceRecord=value=>{
     if(!Array.isArray(value))return [];
@@ -50,11 +50,12 @@
       throw new Error(`DTR Firebase authentication failed (${code}). ${msg}`);
     }
   }
-  async function getAll(col){const snap=await db.collection(col).get();return snap.docs.map(d=>{
+  function rowsFromSnapshot(col,snap){return snap.docs.map(d=>{
     const record={id:d.id,...(d.data()||{})};
     if(col===C.attendance)record.id=d.id;
     return record;
   });}
+  async function getAll(col){return rowsFromSnapshot(col,await db.collection(col).get());}
   async function getDocSafe(path){const s=await db.doc(path).get();return s.exists?(s.data()||{}):{};}
   function objectFromDocs(rows){const o={};rows.forEach(r=>{if(r.id)o[r.id]=r;});return o;}
   async function readCloud(){
@@ -62,6 +63,11 @@
     const [employees,faces,attendance]=await Promise.all([getAll(C.employees),getAll(C.faces),getAll(C.attendance)]);
     let sales=[],reports=[];
     if(isAdmin()) [sales,reports]=await Promise.all([getAll(C.sales),getAll(C.reports)]);
+    let lastFaceCapture=null;
+    try{const latest=await db.doc('bigguys_meta/attendance').get();if(latest.exists)lastFaceCapture=latest.data()?.lastFaceCapture||null;}catch(e){}
+    return assembleCloud(employees,faces,attendance,sales,reports,lastFaceCapture);
+  }
+  function assembleCloud(employees,faces,attendance,sales=[],reports=[],lastFaceCapture=null){
     const faceMap={},faceTimes={};
     // Resolve each face document to the REAL employee ID. Some older records can
     // contain an employeeId field that is stale/mismatched while the Firestore
@@ -79,9 +85,6 @@
     });
     const salesRows=sales.map(r=>{const x={...r};delete x.id;return x;});
     const reportMap={};reports.forEach(r=>{if(r.id){const x={...r};delete x.id;delete x.date;reportMap[r.date||r.id]=x;}});
-    let lastFaceCapture=null;
-    // Lightweight latest capture is optional and deliberately kept separate from history.
-    try{const latest=await db.doc('bigguys_meta/attendance').get();if(latest.exists)lastFaceCapture=latest.data()?.lastFaceCapture||null;}catch(e){}
     return clean({employees:employees.map(x=>{const y={...x};if(!y.id)y.id=x.id;const enrolled=faceMap[String(y.id)]?.length>=5||y.faceEnrolled===true;y.faceEnrolled=!!enrolled;if(enrolled)y.faceSampleCount=faceMap[String(y.id)]?.length||Number(y.faceSampleCount||5);return y;}),attendance,sales:salesRows,faces:faceMap,faceUpdatedAt:faceTimes,dailyReports:reportMap,lastFaceCapture});
   }
   async function migrateLegacyIfNeeded(initial){
@@ -95,13 +98,13 @@
     const legacy=clean({employees:p.employees,faces:p.faces,faceUpdatedAt:p.faceUpdatedAt,attendance:a.attendance,sales:b.sales,dailyReports:b.dailyReports,lastFaceCapture:a.lastFaceCapture});
     const source=legacy.employees.length||legacy.attendance.length||legacy.sales.length||Object.keys(legacy.faces).length||Object.keys(legacy.dailyReports).length?legacy:clean(initial);
     if(!source.employees.length&&!source.attendance.length&&!source.sales.length&&!Object.keys(source.faces).length&&!Object.keys(source.dailyReports).length)return current;
-    await writeStateRecords(source);
+    await writeStateRecords(source,true);
     await db.doc('bigguys_meta/migration').set({legacyMigrated:true,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
     return readCloud();
   }
-  async function writeStateRecords(s){
+  async function writeStateRecords(s,includeSchedules=false){
     const batch=db.batch(),stamp=firebase.firestore.FieldValue.serverTimestamp();
-    for(const e of s.employees||[]){if(!e?.id)continue;batch.set(db.doc(`${C.employees}/${e.id}`),{...e,updatedAt:stamp},{merge:true});}
+    for(const e of s.employees||[]){if(!e?.id)continue;const record={...e};if(!includeSchedules)delete record.weeklySchedules;batch.set(db.doc(`${C.employees}/${e.id}`),{...record,updatedAt:stamp},{merge:true});}
     for(const a of s.attendance||[]){if(!a?.id)continue;batch.set(db.doc(`${C.attendance}/${a.id}`),{...a,updatedAt:stamp},{merge:true});}
     for(const sale of s.sales||[]){if(!sale?.id)continue;batch.set(db.doc(`${C.sales}/${sale.id}`),{...sale,updatedAt:stamp},{merge:true});}
     for(const [date,r] of Object.entries(s.dailyReports||{})){batch.set(db.doc(`${C.reports}/${date}`),{...r,date,updatedAt:stamp},{merge:true});}
@@ -193,66 +196,58 @@
     });
     return readCloud();
   }
-  async function saveScheduleWeek(weekKey,scheduleMap){
+  const isWeekKey=key=>/^\d{4}-\d{2}-\d{2}$/.test(String(key||''));
+  const weeklyMap=e=>e?.weeklySchedules&&typeof e.weeklySchedules==='object'?e.weeklySchedules:{};
+  const savedDays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+  async function changeScheduleWeek(weekKey,scheduleMap,removeOnly=false,pruneOnly=false){
     await initFirebase();
-    // Wait for Firebase to restore its persisted session before checking admin access.
     await auth.authStateReady?.();
-    if(!isAdmin())throw new Error('Admin authentication required. Please sign in again before saving. Your selected schedule has not been cleared.');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(weekKey||'')))throw new Error('invalid-argument: week key is required.');
-    const employees=await getAll(C.employees);
-    const batch=db.batch();
-    employees.forEach(e=>{
-      if(!e?.id)return;
-      const weekly=e.weeklySchedules&&typeof e.weeklySchedules==='object'?{...e.weeklySchedules}:{};
-      const incoming=scheduleMap?.[String(e.id)]&&typeof scheduleMap[String(e.id)]==='object'?scheduleMap[String(e.id)]:{};
-      weekly[String(weekKey)]={Monday:incoming.Monday||'',Tuesday:incoming.Tuesday||'',Wednesday:incoming.Wednesday||'',Thursday:incoming.Thursday||'',Friday:incoming.Friday||'',Saturday:incoming.Saturday||'',Sunday:incoming.Sunday||''};
-      batch.set(db.doc(`${C.employees}/${e.id}`),{weeklySchedules:weekly,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    });
-    await batch.commit();
-    return readCloud();
-  }
-  async function deleteScheduleWeek(weekKey){
-    await initFirebase();
-    if(!isAdmin())throw new Error('Admin authentication required.');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(weekKey||'')))throw new Error('invalid-argument: week key is required.');
-    const employees=await getAll(C.employees);
-    const batch=db.batch();
-    let changed=false;
-    employees.forEach(e=>{
-      const weekly=e?.weeklySchedules&&typeof e.weeklySchedules==='object'?{...e.weeklySchedules}:null;
-      if(!weekly||!Object.prototype.hasOwnProperty.call(weekly,String(weekKey)))return;
-      delete weekly[String(weekKey)];
-      changed=true;
-      batch.set(db.doc(`${C.employees}/${e.id}`),{weeklySchedules:weekly,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    });
-    if(changed)await batch.commit();
-    return readCloud();
-  }
-  async function cleanupExpiredSchedules(cutoffWeek){
-    await initFirebase();
-    if(!isAdmin())throw new Error('Admin authentication required.');
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(String(cutoffWeek||'')))throw new Error('invalid-argument: cutoff week is required.');
-    const employees=await getAll(C.employees);
-    const batch=db.batch();
-    let changed=false;
-    employees.forEach(e=>{
-      const weekly=e?.weeklySchedules&&typeof e.weeklySchedules==='object'?{...e.weeklySchedules}:null;
-      if(!weekly)return;
-      let removed=false;
-      Object.keys(weekly).forEach(key=>{
-        if(/^\d{4}-\d{2}-\d{2}$/.test(key) && key < String(cutoffWeek)){
+    if(!isAdmin())throw new Error('Admin authentication required. Please sign in again.');
+    if(!pruneOnly&&!isWeekKey(weekKey))throw new Error('invalid-argument: week key is required.');
+    // Fetch employee references once; transaction reads their current documents before
+    // any writes, so simultaneous admin saves cannot reintroduce a removed week.
+    let preflightTimer;
+    let list;
+    try{
+      list=await Promise.race([db.collection(C.employees).get({source:'server'}),new Promise((_,reject)=>{preflightTimer=setTimeout(()=>reject(new Error('Firebase did not respond. Check connection and usage quota; no schedule write was started.')),15000);})]);
+    }finally{clearTimeout(preflightTimer);}
+    if(!list.docs.length&&!removeOnly&&!pruneOnly)throw new Error('Add employees before creating a schedule.');
+    const refs=list.docs.map(doc=>doc.ref);
+    const employees=await db.runTransaction(async tx=>{
+      const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
+      const records=snapshots.filter(doc=>doc.exists).map(doc=>({ref:doc.ref,employee:{...doc.data(),id:doc.id}}));
+      const weeks=new Set(records.flatMap(({employee})=>Object.keys(weeklyMap(employee)).filter(isWeekKey)));
+      if(!removeOnly&&!pruneOnly)weeks.add(weekKey);
+      const latest=[...weeks].sort().slice(-4);
+      if(!removeOnly&&!pruneOnly&&!latest.includes(weekKey))throw new Error('This week is older than the latest four saved weeks. Choose a newer week.');
+      const drop=new Set(removeOnly&&!pruneOnly?[weekKey]:[...weeks].filter(key=>!latest.includes(key)));
+      return records.map(({ref,employee})=>{
+        const weekly={...weeklyMap(employee)}, updates={};
+        // Explicit nested delete operations, not merge:true on an incomplete map.
+        for(const key of drop){
+          if(!Object.prototype.hasOwnProperty.call(weekly,key))continue;
+          updates['weeklySchedules.'+key]=firebase.firestore.FieldValue.delete();
           delete weekly[key];
-          removed=true;
         }
+        if(!removeOnly&&!pruneOnly){
+          const incoming=scheduleMap?.[String(employee.id)]||{};
+          weekly[weekKey]=Object.fromEntries(savedDays.map(day=>[day,incoming[day]||'']));
+          updates['weeklySchedules.'+weekKey]=weekly[weekKey];
+        }
+        if(Object.keys(updates).length){
+          updates.updatedAt=firebase.firestore.FieldValue.serverTimestamp();
+          tx.update(ref,updates);
+        }
+        return {...employee,weeklySchedules:weekly};
       });
-      if(removed){
-        changed=true;
-        batch.set(db.doc(`${C.employees}/${e.id}`),{weeklySchedules:weekly,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-      }
     });
-    if(changed)await batch.commit();
-    return readCloud();
+    // The write and pruning succeeded together. Do not force a full database
+    // read after commit: quota errors on unrelated collections must not mask success.
+    return {employees};
   }
+  async function saveScheduleWeek(weekKey,scheduleMap){return changeScheduleWeek(weekKey,scheduleMap);}
+  async function deleteScheduleWeek(weekKey){return changeScheduleWeek(weekKey,null,true);}
+  async function pruneScheduleWeeks(){return changeScheduleWeek(null,null,false,true);}
   function serializeFaceSamples(samples){if(!Array.isArray(samples)||samples.length<5)throw new Error('invalid-argument: at least 5 face samples are required.');return samples.map((sample,i)=>{const a=Array.from(sample||[]);if(a.length!==128)throw new Error(`invalid-argument: face sample ${i+1} must contain 128 values.`);return a.map((n,j)=>{const v=Number(n);if(!Number.isFinite(v))throw new Error(`invalid-argument: face sample ${i+1}, value ${j+1} is not a finite number.`);return v;});});}
   async function saveFaceEnrollment(employeeId,samples){
     await initFirebase();if(!isAdmin())throw new Error('unauthenticated: Admin authentication required.');if(!employeeId)throw new Error('invalid-argument: employee ID is missing.');
@@ -299,30 +294,38 @@
   async function saveAttendanceSnapshot(snapshot){await initFirebase();if(!snapshot?.employeeId)throw new Error('invalid-argument: employee ID is missing.');await db.doc('bigguys_meta/attendance').set({lastFaceCapture:snapshot,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});return readCloud();}
   async function saveDailyReport(date,report){await initFirebase();if(!isAdmin())throw new Error('Admin authentication required.');await db.doc(`${C.reports}/${date}`).set({...report,date,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});return readCloud();}
   function startListeners(onRemote){
-    const refs=[db.collection(C.employees),db.collection(C.faces),db.collection(C.attendance)];if(isAdmin()){refs.push(db.collection(C.sales),db.collection(C.reports));}
-    let remoteTimer=null,remoteRun=0;
+    const collections=[C.employees,C.faces,C.attendance];
+    if(isAdmin())collections.push(C.sales,C.reports);
+    const snapshots=new Map();
+    let remoteTimer=null,lastFaceCapture=null,metaReady=false,stopped=false;
+    const errors=new Map();
+    const fail=(key,e)=>{errors.set(key,e);status({ready:true,status:'error',lastSyncError:e,error:e});};
     const apply=()=>{
+      if(stopped||!metaReady||collections.some(key=>!snapshots.has(key)))return;
       clearTimeout(remoteTimer);
-      remoteTimer=setTimeout(async()=>{
-        const run=++remoteRun;
-        try{
-          const next=await readCloud();
-          // Multiple collection listeners can fire together (for example after a face save).
-          // Coalesce them and only apply the newest read so an older snapshot cannot overwrite
-          // a freshly confirmed face enrollment with stale state.
-          if(run!==remoteRun)return;
-          window.__BIGGUYS_CURRENT_STATE=next;if(onRemote)onRemote(next);
-          status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});
-        }catch(e){status({ready:true,status:'error',lastSyncError:e,error:e});}
+      remoteTimer=setTimeout(()=>{
+        if(stopped)return;
+        const next=assembleCloud(snapshots.get(C.employees),snapshots.get(C.faces),snapshots.get(C.attendance),snapshots.get(C.sales)||[],snapshots.get(C.reports)||[],lastFaceCapture);
+        window.__BIGGUYS_CURRENT_STATE=next;
+        if(onRemote)onRemote(next);
+        if(!errors.size)status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});
       },80);
     };
-    refs.forEach(ref=>unsubscribers.push(ref.onSnapshot(apply,e=>status({ready:true,status:'error',lastSyncError:e,error:e}))));
-    unsubscribers.push(db.doc('bigguys_meta/attendance').onSnapshot(apply,e=>{}));
+    // Snapshot payloads already contain the changed data. Reuse those payloads
+    // instead of reading every collection again on every listener event.
+    for(const key of collections){
+      unsubscribers.push(db.collection(key).onSnapshot(snap=>{
+        errors.delete(key);snapshots.set(key,rowsFromSnapshot(key,snap));apply();
+      },e=>fail(key,e)));
+    }
+    unsubscribers.push(db.doc('bigguys_meta/attendance').onSnapshot(snap=>{
+      errors.delete('meta');lastFaceCapture=snap.exists?snap.data()?.lastFaceCapture||null:null;metaReady=true;apply();
+    },e=>{metaReady=true;fail('meta',e);apply();}));
+    unsubscribers.push(()=>{stopped=true;clearTimeout(remoteTimer);});
   }
-  function startCentralRefresh(onRemote){if(refreshTimer||!isAdmin())return;const refresh=async()=>{try{const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;if(onRemote)onRemote(next);status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});}catch(e){status({ready:true,status:'error',lastSyncError:e,error:e});}};refreshTimer=setInterval(refresh,10000);window.addEventListener('online',refresh);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});}
   async function init(initial,onRemote,mode='dtr'){
     if(!configured){status({ready:false,status:'not-configured'});return false;}if(readyPromise)return readyPromise;
-    readyPromise=(async()=>{try{await initFirebase();await ensureAuth(mode);let next=await migrateLegacyIfNeeded(initial);window.__BIGGUYS_CURRENT_STATE=next;if(onRemote)onRemote(next);startListeners(onRemote);startCentralRefresh(onRemote);status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return true;}catch(e){status({ready:false,status:'error',error:e,lastSyncError:e});console.error('Firebase initialization failed:',e);return false;}})();return readyPromise;
+    readyPromise=(async()=>{try{await initFirebase();await ensureAuth(mode);let next=await migrateLegacyIfNeeded(initial);window.__BIGGUYS_CURRENT_STATE=next;if(onRemote)onRemote(next);startListeners(onRemote);status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return true;}catch(e){status({ready:false,status:'error',error:e,lastSyncError:e});console.error('Firebase initialization failed:',e);return false;}})();return readyPromise;
   }
   async function getAdminProfile(user){await initFirebase();const u=user||auth?.currentUser;if(!u||u.isAnonymous)throw new Error('Admin authentication required.');const s=await db.doc(`admins/${u.uid}`).get();if(!s.exists)throw new Error('Admin profile not found in Firestore.');const p=s.data()||{};if(p.role!=='admin'||p.active!==true)throw new Error('This Firebase account is not an active administrator.');return {uid:u.uid,...p};}
   async function waitForAuthRestoration(){
@@ -354,8 +357,8 @@
     }
   }
   async function adminLogin(email,password){await initFirebase();await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);const user=(await auth.signInWithEmailAndPassword(email,password)).user;if(user.isAnonymous)throw new Error('Anonymous accounts cannot access the Admin Dashboard.');await getAdminProfile(user);readyPromise=null;unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];return user;}
-  async function adminLogout(){if(refreshTimer){clearInterval(refreshTimer);refreshTimer=null;}unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
+  async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,cleanupExpiredSchedules,deleteScheduleWeek,deleteEmployee,saveFaceEnrollment,saveSale,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,deleteEmployee,saveFaceEnrollment,saveSale,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();
