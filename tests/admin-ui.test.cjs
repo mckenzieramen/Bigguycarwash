@@ -21,37 +21,37 @@ test('payroll ledger is a dedicated focusable scroll area with sticky column hea
  assert.match(src,/dailyHost.scrollTop=top;dailyHost.scrollLeft=left;/);
 });
 test('schedule preview opens before copying, Cancel preserves draft, Preview loads independent draft',()=>{
- const target='2026-12-28',source='2026-12-21';
- const employee={id:'x',weeklySchedules:{[source]:{Monday:'site1',Tuesday:'off',Wednesday:''}}};
+ const target='2026-12-28',source='2026-12-21',older='2026-12-14';
+ const employee={id:'x',weeklySchedules:{[source]:{Monday:'site1',Tuesday:'off',Wednesday:''},[older]:{Monday:'site3',Tuesday:'off'}}};
  const prior={x:{Monday:'site2'}};
  const nodes={
   scheduleWeekOf:{value:target},
   scheduleReusePreview:{dataset:{},open:false,showModal(){this.open=true},close(){this.open=false}},
-  schedulePreviewSource:{},schedulePreviewTarget:{},schedulePreviewStats:{},schedulePreviewWarning:{}
+  schedulePreviewSource:{},schedulePreviewTarget:{},schedulePreviewStats:{},schedulePreviewWarning:{},schedulePreviewApply:{}
  };
- let writes=0;
- const ctx={scheduleMode:'create',scheduleSaveInProgress:false,state:{scheduleDrafts:{[target]:prior}},WEEKDAYS:['Monday','Tuesday','Wednesday'],$:id=>nodes[id],today:()=>target,mondayOfWeek:x=>x,prettyScheduleDate:x=>x,addDaysISO:(x,n)=>x+' +'+n,savedScheduleWeeks:()=>[source],hasSavedScheduleForWeek:()=>false,scheduleDraftForWeek:()=>prior,rosterEmployees:()=>[employee],scheduleForEmployee:(e,w)=>e.weeklySchedules[w],persistScheduleDrafts(){writes++},persistScheduleUiState(){},cacheState(){},renderSchedules(){}};
- vm.runInNewContext(src.slice(src.indexOf('function previousSavedScheduleWeek('),src.indexOf('async function cleanupOldScheduleWeeks(')),ctx);
+ let writes=0,draftEvents=0;
+ const ctx={scheduleMode:'create',scheduleSaveInProgress:false,state:{scheduleDrafts:{[target]:prior}},WEEKDAYS:['Monday','Tuesday','Wednesday'],$:id=>nodes[id],today:()=>target,mondayOfWeek:x=>x,prettyScheduleDate:x=>x,addDaysISO:(x,n)=>x+' +'+n,savedScheduleWeeks:()=>[older,source],hasSavedScheduleForWeek:()=>false,scheduleDraftForWeek:()=>prior,rosterEmployees:()=>[employee],scheduleForEmployee:(e,w)=>e.weeklySchedules[w],persistScheduleDrafts(){writes++},persistScheduleUiState(){},cacheState(){},renderSchedules(){},Event:class{constructor(type){this.type=type}},window:{dispatchEvent(event){assert.equal(event.type,"bigguys:schedule-draft-replaced");draftEvents++}}};
+ vm.runInNewContext(src.slice(src.indexOf('function availableScheduleSources('),src.indexOf('async function cleanupOldScheduleWeeks(')),ctx);
  ctx.reusePreviousSchedule();
  assert.equal(nodes.scheduleReusePreview.open,true);
  assert.equal(nodes.schedulePreviewWarning.hidden,false);
- assert.match(nodes.schedulePreviewSource.textContent,/2026-12-21/);
+ assert.equal(nodes.schedulePreviewSource.value,source);assert.match(nodes.schedulePreviewSource.innerHTML,/2026-12-14/);
  assert.match(nodes.schedulePreviewTarget.textContent,/2026-12-28/);
  assert.match(nodes.schedulePreviewStats.textContent,/1 site assignments.*1 days off/);
  assert.equal(ctx.state.scheduleDrafts[target],prior);assert.equal(writes,0);
  ctx.cancelPreviousSchedulePreview();
  assert.equal(nodes.scheduleReusePreview.open,false);assert.equal(ctx.state.scheduleDrafts[target],prior);assert.equal(writes,0);
- ctx.reusePreviousSchedule();ctx.previewPreviousSchedule();
- assert.equal(nodes.scheduleReusePreview.open,false);assert.equal(writes,1);
- assert.equal(ctx.state.scheduleDrafts[target].x.Monday,'site1');assert.equal(ctx.state.scheduleDrafts[target].x.Tuesday,'off');
+ ctx.reusePreviousSchedule();nodes.schedulePreviewSource.value=older;ctx.renderSchedulePreviewSource();ctx.previewPreviousSchedule();
+ assert.equal(nodes.scheduleReusePreview.open,false);assert.equal(writes,1);assert.equal(draftEvents,1);
+ assert.equal(ctx.state.scheduleDrafts[target].x.Monday,'site3');assert.equal(ctx.state.scheduleDrafts[target].x.Tuesday,'off');
  assert.equal(ctx.state.scheduleDrafts[target].x.Wednesday,undefined);assert.equal(ctx.scheduleDraftWeek,target);
- ctx.state.scheduleDrafts[target].x.Monday='site3';assert.equal(employee.weeklySchedules[source].Monday,'site1');
+ ctx.state.scheduleDrafts[target].x.Monday='site2';assert.equal(employee.weeklySchedules[source].Monday,'site1');assert.equal(employee.weeklySchedules[older].Monday,'site3');
  assert.equal(employee.weeklySchedules[target],undefined);
 });
 test('reuse action is stacked directly above Save Schedule and modal has Cancel and Preview',()=>{
  assert.match(html,/class="settings-actions schedule-action-stack"[^>]*>\s*<button[^>]*id="reusePreviousSchedule"[\s\S]*?<\/button>\s*<button[^>]*id="saveRosterSchedule"/);
  assert.equal((html.match(/id="reusePreviousSchedule"/g)||[]).length,1);
- assert.match(html,/<dialog id="scheduleReusePreview"/);
+ assert.match(html,/<dialog id="scheduleReusePreview"/);assert.match(html,/<select id="schedulePreviewSource"/);
  assert.match(html,/id="schedulePreviewCancel"[^>]*>Cancel/);
  assert.match(html,/id="schedulePreviewApply">Preview/);
  assert.match(css,/\.schedule-action-stack\{[^}]*flex-direction:column/);
