@@ -33,7 +33,7 @@ window.BIGGUYS_FIREBASE_CONFIG = {
     if (document.querySelector('script[data-bigguys-admin-tour]')) return;
     if (!document.querySelector('script[data-bigguys-schedule-guard]')) {
       var guard = document.createElement('script');
-      guard.src = 'schedule-draft-guard.js?v=20261103-persist-v1';
+      guard.src = 'schedule-draft-guard.js?v=20261221-v95';
       guard.defer = true;
       guard.setAttribute('data-bigguys-schedule-guard', 'true');
       document.head.appendChild(guard);
