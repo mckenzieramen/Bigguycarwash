@@ -1,0 +1,6 @@
+V94 — Live repository schedule fix
+- V91–V93 schedule cleanup, reuse prompt, payroll scrollbar and quota-read reductions incorporated.
+- Automatic cleanup no longer locks Save Schedule or Create Schedule, even while Firebase is slow. A concurrent explicit save/delete takes precedence over the older cleanup response.
+- Visible Firebase quota warning and saving status. Preflight employee read times out after 15 seconds before any write starts, preserving the draft rather than leaving controls disabled indefinitely on a failed preflight.
+- Quota exhaustion still prevents actual server writes; this version does not modify billing or live data directly.
+- Syntax checks and automated mock tests passed. Browser and live Firestore validation remain separate.
