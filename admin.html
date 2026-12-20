@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Big Guy's — Admin Dashboard</title>
-<link rel="stylesheet" href="styles.css?v=20261221-v94-schedule-fix">
+<link rel="stylesheet" href="styles.css?v=20261221-v95-manual-schedule">
 <style id="lockedSidebarIcons">
 .admin-sidebar .nav-icon{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:8px;background:linear-gradient(145deg,#0d3555,#09243c);border:1px solid rgba(42,181,255,.38);box-shadow:inset 0 1px 4px rgba(255,255,255,.05);transition:.18s ease}
 .admin-sidebar .nav-icon svg{width:17px;height:17px;fill:none;stroke:#dcefff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -97,7 +97,7 @@
   </main>
 </div>
 <div id="enrollmentModal" class="enrollment-modal hidden" role="dialog" aria-modal="true" aria-labelledby="enrollmentModalTitle"><div class="enrollment-modal-backdrop"></div><div class="enrollment-modal-card"><div class="enrollment-modal-head"><div><span class="section-kicker">STEP 2 OF 2</span><h2 id="enrollmentModalTitle">Face Enrollment</h2><p id="enrollmentEmployeeLabel" class="muted">Preparing employee face scan…</p></div><button type="button" id="closeEnrollmentModal" class="modal-close" aria-label="Close">×</button></div><div class="enrollment-identity"><div><span>Employee ID</span><strong id="enrollmentEmployeeId">—</strong></div><div><span>Employee</span><strong id="enrollmentEmployeeName">—</strong></div></div><select id="enrollEmployee" class="hidden" aria-hidden="true"></select><div class="camera-box admin-camera enrollment-modal-camera"><video id="enrollCamera" autoplay muted playsinline></video><div id="enrollOvalFrame" class="face-frame enrollment-oval oval-red"></div><div id="enrollStatus" class="camera-status">Starting face scan…</div></div><button id="startEnrollCamera" type="button" class="hidden">START CAMERA</button><button id="enrollFace" type="button" class="hidden" disabled>ENROLL FACE</button><button id="retryEnrollment" type="button" class="hidden">↻ RETRY FACE SCAN</button><div class="enrollment-steps" aria-label="Face enrollment steps"><span>1 Normal</span><span>2 Left</span><span>3 Right</span><span>4 Up/Down</span><span>5 Normal</span></div><div id="enrollResult"></div></div></div>
-<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script><script src="firebase-config.js"></script><script src="firebase-sync.js?v=20261221-v94-schedule-fix"></script><style id="premiumScheduleSavedNoticeStyle">
+<script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script><script src="firebase-config.js?v=20261221-v95"></script><script src="firebase-sync.js?v=20261221-v95-manual-schedule"></script><style id="premiumScheduleSavedNoticeStyle">
 #scheduleSavedNotice[hidden]{display:none!important}
 #scheduleSavedNotice{position:fixed;right:24px;bottom:26px;z-index:99999;display:flex;align-items:center;gap:14px;width:min(390px,calc(100vw - 32px));box-sizing:border-box;padding:17px 18px;border:1px solid rgba(108,184,229,.3);border-radius:18px;background:linear-gradient(125deg,#112b3d,#091722 75%);color:#eaf7ff;box-shadow:0 20px 55px rgba(0,0,0,.46),inset 0 1px rgba(255,255,255,.08);font-family:inherit;opacity:0;transform:translateY(18px) scale(.97);transition:opacity .25s ease,transform .25s ease;pointer-events:none}
 #scheduleSavedNotice.visible{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
@@ -129,9 +129,9 @@
 <dialog id="scheduleReusePreview" aria-labelledby="scheduleReusePreviewTitle" aria-describedby="scheduleReusePreviewDescription">
  <div class="schedule-preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-13 6 2 2 5-5"/></svg></div>
  <h2 id="scheduleReusePreviewTitle">Schedule Preview</h2>
- <p id="scheduleReusePreviewDescription">Reuse the previous week's assignments and days off in the selected week.</p>
+ <p id="scheduleReusePreviewDescription">Choose any available past saved schedule to copy its assignments and days off into the selected week.</p>
  <div class="schedule-preview-dates">
-   <div><span>Copy from</span><strong id="schedulePreviewSource"></strong></div>
+   <div><label for="schedulePreviewSource">Copy from saved week</label><select id="schedulePreviewSource" aria-label="Select past saved schedule"></select></div>
    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>
    <div><span>New schedule</span><strong id="schedulePreviewTarget"></strong></div>
  </div>
@@ -143,5 +143,5 @@
    <button type="button" id="schedulePreviewApply">Preview</button>
  </div>
 </dialog>
-<script src="admin.js?v=20261221-v94-schedule-fix"></script>
+<script src="admin.js?v=20261221-v95-manual-schedule"></script>
 </body></html>
