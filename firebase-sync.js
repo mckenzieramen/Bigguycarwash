@@ -90,6 +90,7 @@
   async function migrateLegacyIfNeeded(initial){
     if(!isAdmin())return readCloud();
     const current=await readCloud();
+    if(current.employees.length||current.attendance.length||current.sales.length||Object.keys(current.faces).length||Object.keys(current.dailyReports).length)return current;
     let migrationDone=false;
     try{const marker=await db.doc('bigguys_meta/migration').get();migrationDone=marker.exists&&marker.data()?.legacyMigrated===true;}catch(e){}
     const hasNew=current.employees.length||current.attendance.length||current.sales.length||Object.keys(current.faces).length||Object.keys(current.dailyReports).length;
@@ -199,51 +200,91 @@
   const isWeekKey=key=>/^\d{4}-\d{2}-\d{2}$/.test(String(key||''));
   const weeklyMap=e=>e?.weeklySchedules&&typeof e.weeklySchedules==='object'?e.weeklySchedules:{};
   const savedDays=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-  async function changeScheduleWeek(weekKey,scheduleMap,removeOnly=false,pruneOnly=false){
-    await initFirebase();
-    await auth.authStateReady?.();
-    if(!isAdmin())throw new Error('Admin authentication required. Please sign in again.');
-    if(!pruneOnly&&!isWeekKey(weekKey))throw new Error('invalid-argument: week key is required.');
-    // Fetch employee references once; transaction reads their current documents before
-    // any writes, so simultaneous admin saves cannot reintroduce a removed week.
-    let preflightTimer;
-    let list;
+  // Use one bounded REST request per page and one atomic conditional commit.
+  // The SDK's retrying streams must not keep a schedule action pending on 429.
+  const scheduleQuotaKey='bigguys_schedule_quota_until_'+cfg.projectId;
+  let scheduleQuotaUntil=0,scheduleOperation=false;
+  function quotaUntil(){
+    try{return Math.max(scheduleQuotaUntil,Number(window.localStorage?.getItem(scheduleQuotaKey)||0)||0);}catch(e){return scheduleQuotaUntil;}
+  }
+  function pauseScheduleQuota(){
+    scheduleQuotaUntil=Date.now()+120000;
+    try{window.localStorage?.setItem(scheduleQuotaKey,String(scheduleQuotaUntil));}catch(e){}
+  }
+  function scheduleQuotaError(message){
+    return Object.assign(new Error(message),{code:'resource-exhausted'});
+  }
+  const decodeValue=v=>{
+    if(!v||typeof v!=='object')return null;
+    if('mapValue' in v)return decodeFields(v.mapValue.fields);
+    if('arrayValue' in v)return (v.arrayValue.values||[]).map(decodeValue);
+    if('integerValue' in v)return Number(v.integerValue);
+    return Object.values(v)[0]??null;
+  };
+  const decodeFields=fields=>Object.fromEntries(Object.entries(fields||{}).map(([k,v])=>[k,decodeValue(v)]));
+  const encodeWeekly=weekly=>({mapValue:{fields:Object.fromEntries(Object.entries(weekly).map(([key,days])=>[key,{mapValue:{fields:Object.fromEntries(Object.entries(days||{}).map(([day,value])=>[day,{stringValue:String(value??'')}]))}}]))}});
+  async function scheduleRequest(path,token,body){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
     try{
-      list=await Promise.race([db.collection(C.employees).get({source:'server'}),new Promise((_,reject)=>{preflightTimer=setTimeout(()=>reject(new Error('Firebase did not respond. Check connection and usage quota; no schedule write was started.')),15000);})]);
-    }finally{clearTimeout(preflightTimer);}
-    if(!list.docs.length&&!removeOnly&&!pruneOnly)throw new Error('Add employees before creating a schedule.');
-    const refs=list.docs.map(doc=>doc.ref);
-    const employees=await db.runTransaction(async tx=>{
-      const snapshots=await Promise.all(refs.map(ref=>tx.get(ref)));
-      const records=snapshots.filter(doc=>doc.exists).map(doc=>({ref:doc.ref,employee:{...doc.data(),id:doc.id}}));
+      const response=await fetch('https://firestore.googleapis.com/v1/projects/'+encodeURIComponent(cfg.projectId)+'/databases/(default)/documents'+path,{
+        method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},
+        ...(body?{body:JSON.stringify(body)}:{}),signal:controller.signal
+      });
+      if(response.status===429){
+        pauseScheduleQuota();throw scheduleQuotaError('Firebase quota exceeded. Schedule requests paused for 2 minutes; no automatic retries.');
+      }
+      const payload=await response.json();
+      if(payload?.error?.status==='RESOURCE_EXHAUSTED'){
+        pauseScheduleQuota();throw scheduleQuotaError('Firebase quota exceeded. Schedule requests paused for 2 minutes; no automatic retries.');
+      }
+      if(!response.ok)throw Object.assign(new Error(payload?.error?.message||('Firebase request failed ('+response.status+')')),{code:payload?.error?.status||'http-'+response.status});
+      return payload;
+    }catch(err){
+      if(err?.name==='AbortError')throw new Error(body?'Firebase did not confirm the commit. Check the saved weeks before retrying.':'Firebase did not respond. No schedule write was started.');
+      throw err;
+    }finally{clearTimeout(timer);}
+  }
+  async function changeScheduleWeek(weekKey,scheduleMap,removeOnly=false,pruneOnly=false){
+    if(quotaUntil()>Date.now())throw scheduleQuotaError('Firebase quota exceeded. Retry after the 2-minute pause.');
+    if(scheduleOperation)throw new Error('Another schedule operation is already in progress.');
+    scheduleOperation=true;
+    try{
+      await initFirebase();
+      await auth.authStateReady?.();
+      if(!isAdmin())throw new Error('Admin authentication required. Please sign in again.');
+      if(!pruneOnly&&!isWeekKey(weekKey))throw new Error('invalid-argument: week key is required.');
+      const token=await auth.currentUser.getIdToken();
+      const docs=[];let page='';
+      do{
+        const result=await scheduleRequest('/'+C.employees+'?pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''),token);
+        docs.push(...(result.documents||[]));page=result.nextPageToken||'';
+      }while(page);
+      if(!docs.length&&!removeOnly&&!pruneOnly)throw new Error('Add employees before creating a schedule.');
+      const records=docs.map(doc=>({doc,employee:{...decodeFields(doc.fields),id:doc.name.split('/').pop()}}));
       const weeks=new Set(records.flatMap(({employee})=>Object.keys(weeklyMap(employee)).filter(isWeekKey)));
       if(!removeOnly&&!pruneOnly)weeks.add(weekKey);
       const latest=[...weeks].sort().slice(-4);
       if(!removeOnly&&!pruneOnly&&!latest.includes(weekKey))throw new Error('This week is older than the latest four saved weeks. Choose a newer week.');
       const drop=new Set(removeOnly&&!pruneOnly?[weekKey]:[...weeks].filter(key=>!latest.includes(key)));
-      return records.map(({ref,employee})=>{
-        const weekly={...weeklyMap(employee)}, updates={};
-        // Explicit nested delete operations, not merge:true on an incomplete map.
-        for(const key of drop){
-          if(!Object.prototype.hasOwnProperty.call(weekly,key))continue;
-          updates['weeklySchedules.'+key]=firebase.firestore.FieldValue.delete();
-          delete weekly[key];
-        }
+      const writes=[];
+      const employees=records.map(({doc,employee})=>{
+        const weekly={...weeklyMap(employee)},rawWeekly={...(doc.fields?.weeklySchedules?.mapValue?.fields||{})};let changed=false;
+        for(const key of drop){if(Object.prototype.hasOwnProperty.call(weekly,key)){delete weekly[key];delete rawWeekly[key];changed=true;}}
         if(!removeOnly&&!pruneOnly){
           const incoming=scheduleMap?.[String(employee.id)]||{};
-          weekly[weekKey]=Object.fromEntries(savedDays.map(day=>[day,incoming[day]||'']));
-          updates['weeklySchedules.'+weekKey]=weekly[weekKey];
+          weekly[weekKey]=Object.fromEntries(savedDays.map(day=>[day,incoming[day]||'']));rawWeekly[weekKey]=encodeWeekly({[weekKey]:weekly[weekKey]}).mapValue.fields[weekKey];changed=true;
         }
-        if(Object.keys(updates).length){
-          updates.updatedAt=firebase.firestore.FieldValue.serverTimestamp();
-          tx.update(ref,updates);
+        if(changed){
+          // Preserve every unrelated employee field. Concurrent modifications
+          // fail the entire commit instead of overwriting another admin's work.
+          writes.push({update:{name:doc.name,fields:{weeklySchedules:{mapValue:{fields:rawWeekly}}}},updateMask:{fieldPaths:['weeklySchedules']},currentDocument:{updateTime:doc.updateTime},updateTransforms:[{fieldPath:'updatedAt',setToServerValue:'REQUEST_TIME'}]});
         }
         return {...employee,weeklySchedules:weekly};
       });
-    });
-    // The write and pruning succeeded together. Do not force a full database
-    // read after commit: quota errors on unrelated collections must not mask success.
-    return {employees};
+      if(writes.length>500)throw new Error('Too many employee updates for one atomic schedule operation.');
+      if(writes.length)await scheduleRequest(':commit',token,{writes});
+      return {employees};
+    }finally{scheduleOperation=false;}
   }
   async function saveScheduleWeek(weekKey,scheduleMap){return changeScheduleWeek(weekKey,scheduleMap);}
   async function deleteScheduleWeek(weekKey){return changeScheduleWeek(weekKey,null,true);}
@@ -360,5 +401,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,deleteEmployee,saveFaceEnrollment,saveSale,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();
