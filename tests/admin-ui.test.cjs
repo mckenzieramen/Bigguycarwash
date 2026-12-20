@@ -56,19 +56,20 @@ test('reuse action is stacked directly above Save Schedule and modal has Cancel 
  assert.match(html,/id="schedulePreviewApply">Preview/);
  assert.match(css,/\.schedule-action-stack\{[^}]*flex-direction:column/);
 });
-test('cleanup attempts once for same excess list and can be retried manually after quota failure',async()=>{
+test('cleanup never auto-runs and can be explicitly triggered',async()=>{
  const weeks=['2026-11-30','2026-12-07','2026-12-14','2026-12-21','2026-12-28'];
  let calls=0;const ctx={scheduleSaveInProgress:false,scheduleCleanupInProgress:false,scheduleMutationVersion:0,scheduleCleanupAttempted:'',scheduleCleanupError:'',savedScheduleWeeks:()=>weeks,window:{BigGuysCloud:{isAdmin:()=>true,pruneScheduleWeeks:async()=>{calls++;throw Error('Quota exceeded')}}},$:()=>null,renderSavedScheduleWeeks(){},renderReusePreviousSchedule(){},renderSchedules(){},console:{error(){}}};
  vm.runInNewContext(src.slice(src.indexOf('async function cleanupOldScheduleWeeks('),src.indexOf('function nextCreateScheduleWeek(')),ctx);
- await ctx.cleanupOldScheduleWeeks();await ctx.cleanupOldScheduleWeeks();assert.equal(calls,1);
+ await ctx.cleanupOldScheduleWeeks();await ctx.cleanupOldScheduleWeeks();assert.equal(calls,0);
+ await ctx.cleanupOldScheduleWeeks(true);assert.equal(calls,1);
  assert.match(ctx.scheduleCleanupError,/quota exceeded/i);
  await ctx.cleanupOldScheduleWeeks(true);assert.equal(calls,2);assert.equal(ctx.scheduleSaveInProgress,false);
 });
-test('pending automatic cleanup does not disable Create Schedule or Save Schedule',async()=>{
+test('pending manual cleanup does not disable Create Schedule or Save Schedule',async()=>{
  let resolveCleanup;const saveButton={disabled:false};
  const ctx={scheduleSaveInProgress:false,scheduleCleanupInProgress:false,scheduleMutationVersion:0,scheduleCleanupAttempted:'',scheduleCleanupError:'',savedScheduleWeeks:()=>['1','2','3','4','5'],window:{BigGuysCloud:{isAdmin:()=>true,pruneScheduleWeeks:()=>new Promise(resolve=>resolveCleanup=resolve)}},$:id=>id==='saveRosterSchedule'?saveButton:null,renderSavedScheduleWeeks(){},renderSchedules(){},console:{error(){}},state:{employees:[]},scheduleMode:'create',cacheState(){},persistScheduleUiState(){}};
  vm.runInNewContext(src.slice(src.indexOf('async function cleanupOldScheduleWeeks('),src.indexOf('function nextCreateScheduleWeek(')),ctx);
- const pending=ctx.cleanupOldScheduleWeeks();
+ const pending=ctx.cleanupOldScheduleWeeks(true);
  assert.equal(ctx.scheduleCleanupInProgress,true);assert.equal(ctx.scheduleSaveInProgress,false);assert.equal(saveButton.disabled,false);
  ctx.scheduleMutationVersion++;ctx.state.employees=[{name:'Newer save'}];
  resolveCleanup({employees:[{name:'Stale cleanup result'}]});await pending;
