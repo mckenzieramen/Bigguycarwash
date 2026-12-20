@@ -121,6 +121,7 @@ function previousDayPenaltyApplies(emp,date){
 }
 function effectiveCommissionRate(emp,date,status){return String(status||"").toLowerCase()==="early"?commRate(status):(previousDayPenaltyApplies(emp,date)?0.30:commRate(status));}
 async function ensureAutomaticAbsences(){
+ if(!window.BigGuysCloud?.isAdmin?.()||!window.BigGuysCloud?.getStatus?.().ready||window.BigGuysCloud?.getStatus?.().lastSyncError)return;
  const yesterday=previousDate(today()),pending=[];
  if(yesterday<ATTENDANCE_START_DATE)return;
  for(const e of state.employees){
@@ -664,7 +665,7 @@ function previewPreviousSchedule(){
 async function cleanupOldScheduleWeeks(force=false){
  const weeks=savedScheduleWeeks();
  const signature=weeks.join("|");
- if(weeks.length<=4||scheduleCleanupInProgress||scheduleSaveInProgress||(!force&&scheduleCleanupAttempted===signature))return;
+ if(!force||weeks.length<=4||scheduleCleanupInProgress||scheduleSaveInProgress)return;
  if(!window.BigGuysCloud?.isAdmin?.())return;
  scheduleCleanupAttempted=signature;scheduleCleanupError="";scheduleCleanupInProgress=true;
  const mutationAtStart=scheduleMutationVersion;
@@ -686,7 +687,7 @@ async function cleanupOldScheduleWeeks(force=false){
    cacheState();persistScheduleUiState();
  }catch(err){
    console.error("Old schedule cleanup failed",err);
-   scheduleCleanupError=/resource-exhausted|quota exceeded/i.test(String(err?.code||"")+" "+String(err?.message||err))?"Firebase quota exceeded. Older weeks are still saved. Retry when quota is available.":"Cleanup failed: "+String(err?.message||err);
+   scheduleCleanupError=/resource-exhausted|quota exceeded/i.test(String(err?.code||"")+" "+String(err?.message||err))?"Firebase quota exceeded. Older weeks remain saved. Retry when quota is available; cleanup will not run automatically.":"Cleanup failed: "+String(err?.message||err);
  }finally{
    scheduleCleanupInProgress=false;
    renderSchedules();
@@ -805,8 +806,9 @@ function renderSavedScheduleWeeks(){
 function renderScheduleActionNote(){
  const note=$("scheduleActionNote");if(!note)return;
  const cloud=window.BigGuysCloud?.getStatus?.()||{};
- const quota=/resource-exhausted|quota exceeded/i.test(String(cloud.lastSyncError?.code||"")+" "+String(cloud.lastSyncError?.message||cloud.error?.message||"")+" "+scheduleCleanupError);
- const message=scheduleActionMessage||(quota?"Firebase quota exceeded. You can prepare a draft, but saving and deletion require available quota.":"");
+ const quotaPaused=(window.BigGuysCloud?.scheduleQuotaUntil?.()||0)>Date.now();
+ const quota=quotaPaused||/resource-exhausted|quota exceeded/i.test(String(cloud.lastSyncError?.code||"")+" "+String(cloud.lastSyncError?.message||cloud.error?.message||"")+" "+scheduleCleanupError);
+ const message=scheduleActionMessage||(quotaPaused?"Firebase quota exceeded. Schedule requests paused for 2 minutes to prevent repeated errors. Your draft is safe.":quota?"Firebase quota exceeded. You can edit or preview a draft; cloud saving and deletion require available quota.":"");
  note.textContent=message;note.hidden=!message;
 }
 function renderSchedules(){
@@ -1172,8 +1174,8 @@ function showAdminDashboard(){
 }
 function startAdminCloudSync(){
  BigGuysCloud.init(state,remote=>{
-  const drafts=preserveScheduleDrafts();state=remote;state.scheduleDrafts=drafts;cacheState();scheduleModeInitialized=false;refresh();renderSchedules();void cleanupOldScheduleWeeks();
- },'admin').catch(err=>console.error("Background Firestore sync failed:",err));
+  const drafts=preserveScheduleDrafts();state=remote;state.scheduleDrafts=drafts;cacheState();scheduleModeInitialized=false;refresh();renderSchedules();
+ },'admin').then(ok=>{if(ok)void ensureAutomaticAbsences();}).catch(err=>console.error("Background Firestore sync failed:",err));
 }
 async function restoreAdminSession(){
  try{
@@ -1759,7 +1761,6 @@ $("reportDate").value=today();
 $("salesViewDate").value=today();
 if($("attendanceDate"))$("attendanceDate").value=today();
 renderSchedules();
-ensureAutomaticAbsences();
 let salesDayKey=today();setInterval(()=>{const d=today();if(d!==salesDayKey){salesDayKey=d;ensureAutomaticAbsences();if($("salesViewDate"))$("salesViewDate").value=d;if(!$('sales').classList.contains('hidden'))renderSalesPage('daily');}},1000);
 
 $("payrollMonth").value=today().slice(0,7);
