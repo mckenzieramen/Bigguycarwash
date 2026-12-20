@@ -66,6 +66,7 @@
     try{localStorage.setItem(UI_KEY,JSON.stringify({...ui,mode:'create',week:latest.week,selectedDate:latest.date,draftActive:true,draftWeek:latest.week}));}catch(e){}
   }
 
+  window.addEventListener("bigguys:schedule-draft-replaced",saveSnapshot);
   document.addEventListener('change',function(ev){
     const t=ev.target;
     if(t?.matches?.('#scheduleRoster select.site-roster-select[data-roster-site][data-roster-day]')){
