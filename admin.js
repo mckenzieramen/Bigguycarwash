@@ -579,8 +579,11 @@ function savedScheduleWeeks(){
  });
  return [...keys].sort();
 }
+function availableScheduleSources(target){
+ return savedScheduleWeeks().filter(week=>week<target).reverse();
+}
 function previousSavedScheduleWeek(target){
- return savedScheduleWeeks().filter(week=>week<target).pop()||"";
+ return availableScheduleSources(target)[0]||"";
 }
 function renderReusePreviousSchedule(){
  const btn=$("reusePreviousSchedule"),hint=$("reusePreviousScheduleHint");
@@ -588,8 +591,8 @@ function renderReusePreviousSchedule(){
  btn.hidden=scheduleMode!=="create";
  const target=mondayOfWeek($("scheduleWeekOf")?.value||today());
  const source=previousSavedScheduleWeek(target);
- btn.disabled=scheduleSaveInProgress||!source||hasSavedScheduleForWeek(target);
- hint.textContent=hasSavedScheduleForWeek(target)?"This week is already saved. Use EDIT to update it.":source?"Copy from "+prettyScheduleDate(source)+" – "+prettyScheduleDate(addDaysISO(source,6))+". You can edit before saving.":"No previous saved week available.";
+ btn.disabled=scheduleSaveInProgress||!source;
+ hint.textContent=source?"Choose a past saved week to reuse. You can edit the assignments before saving.":"No previous saved week available. Select a later schedule date.";
 }
 function buildPreviousScheduleDraft(source){
  const draft={};
@@ -601,21 +604,38 @@ function buildPreviousScheduleDraft(source){
  }
  return draft;
 }
+function renderSchedulePreviewSource(){
+ const modal=$("scheduleReusePreview"),selector=$("schedulePreviewSource");
+ if(!modal||!selector)return;
+ const source=selector.value,target=modal.dataset.target;
+ if(!availableScheduleSources(target).includes(source)){
+   $("schedulePreviewApply").disabled=true;
+   $("schedulePreviewStats").textContent="This saved week is no longer available.";
+   return;
+ }
+ modal.dataset.source=source;
+ $("schedulePreviewApply").disabled=false;
+ const draft=buildPreviousScheduleDraft(source);
+ const assignments=Object.values(draft).flatMap(days=>Object.values(days));
+ $("schedulePreviewStats").textContent=Object.keys(draft).length+" employees • "+assignments.filter(site=>site!=="off").length+" site assignments • "+assignments.filter(site=>site==="off").length+" days off";
+}
 function reusePreviousSchedule(){
  if(scheduleMode!=="create"||scheduleSaveInProgress)return;
  const target=mondayOfWeek($("scheduleWeekOf")?.value||today());
- const source=previousSavedScheduleWeek(target);
- const modal=$("scheduleReusePreview");
- if(!source||hasSavedScheduleForWeek(target)||!modal||modal.open)return;
- const draft=buildPreviousScheduleDraft(source);
- const assignments=Object.values(draft).flatMap(days=>Object.values(days));
+ const sources=availableScheduleSources(target);
+ const modal=$("scheduleReusePreview"),selector=$("schedulePreviewSource");
+ if(!sources.length||!modal||!selector||modal.open)return;
  const existing=scheduleDraftForWeek(target);
  const hasAssignments=existing&&Object.entries(existing).some(([id,days])=>id!=="__slots"&&days&&Object.values(days).some(Boolean));
- modal.dataset.source=source;modal.dataset.target=target;
- $("schedulePreviewSource").textContent=prettyScheduleDate(source)+" – "+prettyScheduleDate(addDaysISO(source,6));
+ modal.dataset.target=target;
+ // All choices originate from the local saved roster. No additional reads.
+ selector.innerHTML=sources.map(week=>`<option value="${week}">${prettyScheduleDate(week)} – ${prettyScheduleDate(addDaysISO(week,6))}</option>`).join("");
+ selector.value=sources[0];
  $("schedulePreviewTarget").textContent=prettyScheduleDate(target)+" – "+prettyScheduleDate(addDaysISO(target,6));
- $("schedulePreviewStats").textContent=Object.keys(draft).length+" employees • "+assignments.filter(site=>site!=="off").length+" site assignments • "+assignments.filter(site=>site==="off").length+" days off";
- $("schedulePreviewWarning").hidden=!hasAssignments;
+ const warn=$("schedulePreviewWarning"),savedTarget=hasSavedScheduleForWeek(target);
+ warn.hidden=!hasAssignments&&!savedTarget;
+ warn.textContent=savedTarget?"The target week is already saved. Preview changes only the draft; Save Schedule will ask you to confirm updating that saved week.":"This will replace the assignments in your current draft. Your original saved week stays unchanged.";
+ renderSchedulePreviewSource();
  modal.showModal();
 }
 function cancelPreviousSchedulePreview(){
@@ -626,7 +646,7 @@ function previewPreviousSchedule(){
  const modal=$("scheduleReusePreview");
  if(!modal?.open||scheduleSaveInProgress||scheduleMode!=="create")return;
  const {source,target}=modal.dataset;
- if(target!==mondayOfWeek($("scheduleWeekOf")?.value||today())||source!==previousSavedScheduleWeek(target)||hasSavedScheduleForWeek(target)){
+ if(target!==mondayOfWeek($("scheduleWeekOf")?.value||today())||!availableScheduleSources(target).includes(source)){
    modal.close();alert("The saved weeks changed. Open Schedule Preview again.");return;
  }
  const draft=buildPreviousScheduleDraft(source);
@@ -637,6 +657,9 @@ function previewPreviousSchedule(){
  persistScheduleDrafts();persistScheduleUiState();cacheState();
  modal.close();
  renderSchedules();
+ // The legacy draft guard also holds roster slots. Refresh its snapshot now,
+ // or its observer can restore the pre-preview choices after rendering.
+ window.dispatchEvent(new Event("bigguys:schedule-draft-replaced"));
 }
 async function cleanupOldScheduleWeeks(force=false){
  const weeks=savedScheduleWeeks();
@@ -857,7 +880,7 @@ function confirmScheduleSave(weekOf,updating){
 async function saveRosterSchedule(){
  if(scheduleSaveInProgress)return;
  const weekOf=mondayOfWeek($("scheduleWeekOf")?.value||today());
- const updating=scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf;
+ const updating=scheduleMode==="scheduled"?scheduleEditingWeek===weekOf:hasSavedScheduleForWeek(weekOf);
  if(scheduleMode==="scheduled"&&!updating){alert("Click EDIT on a saved week before updating it.");return;}
  scheduleSaveInProgress=true;
  try{
@@ -1714,6 +1737,7 @@ $("createAnotherSchedule")?.addEventListener("click",createNewSchedule);
 $("reusePreviousSchedule")?.addEventListener("click",reusePreviousSchedule);
 $("schedulePreviewCancel")?.addEventListener("click",cancelPreviousSchedulePreview);
 $("schedulePreviewApply")?.addEventListener("click",previewPreviousSchedule);
+$("schedulePreviewSource")?.addEventListener("change",renderSchedulePreviewSource);
 $("retryScheduleCleanup")?.addEventListener("click",()=>cleanupOldScheduleWeeks(true));
 $("scheduleModeScheduled")?.addEventListener("click",()=>{
  if(scheduleMode==="create" && $("scheduleRoster")) captureCurrentScheduleDraft(state.scheduleWeekOf||$("scheduleWeekOf")?.value||today());
