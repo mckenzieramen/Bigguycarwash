@@ -216,3 +216,56 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .schedule-saved-weeks{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:8px}.saved-week-btn{border:1px solid #23445f;background:#081a2a;color:#dceaf5;border-radius:7px;padding:6px 9px;font-size:10px;font-weight:800;cursor:pointer}.saved-week-btn:hover,.saved-week-btn.active{border-color:#1687ff;background:#0b2a47;color:#fff}
 
 .schedule-editor-empty{padding:22px 16px;border:1px dashed #23445f;border-radius:10px;background:#06131f;text-align:center}.schedule-editor-empty strong{display:block;color:#dceaf5;font-size:12px}.schedule-editor-empty span{display:block;color:#7891a6;font-size:10px;margin-top:5px}
+
+/* Daily payroll ledger: independently scrollable on desktop and mobile. */
+#payrollDailyTable{
+  max-height:clamp(280px,48vh,460px);
+  overflow:auto;
+  scrollbar-width:auto;
+  scrollbar-color:#315675 #0a1725;
+  overscroll-behavior:contain;
+  -webkit-overflow-scrolling:touch;
+  overflow-anchor:none;
+}
+#payrollDailyTable:focus-visible{outline:2px solid #53a7ff;outline-offset:3px;}
+#payrollDailyTable>.table{min-width:max-content;width:100%;}
+#payrollDailyTable .table thead th{position:sticky;top:0;z-index:2;background:#10283d;}
+
+.schedule-reuse-controls,.schedule-cleanup-status{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:9px;}
+.schedule-reuse-controls span{margin:0;color:#a3bbcd;font-size:11px;}
+.schedule-cleanup-status{padding:10px 12px;background:#2b2115;border:1px solid #76572e;border-radius:9px;color:#f8d6a2;font-size:12px;justify-content:space-between;}
+.schedule-cleanup-status[hidden]{display:none!important}
+.schedule-reuse-controls button:disabled,.schedule-cleanup-status button:disabled,.saved-week-delete:disabled{opacity:.5;cursor:not-allowed;}
+
+/* Reuse schedule directly above the save action. */
+.schedule-select-grid{grid-template-columns:minmax(170px,1fr) minmax(200px,2fr) auto}
+.schedule-action-stack{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-end;gap:7px}
+.schedule-action-stack button{white-space:nowrap;min-height:30px;font-size:10px;padding:7px 11px}
+.schedule-action-stack .schedule-reuse-button{background:#0d2437;color:#91c9ff;border:1px solid #315b80}
+.schedule-action-stack .schedule-reuse-button:hover:not(:disabled){background:#153854;border-color:#6aaff7;color:#fff}
+.schedule-action-stack .schedule-reuse-button:disabled{opacity:.45;cursor:not-allowed}
+.schedule-action-stack .schedule-reuse-button[hidden]{display:none!important}
+@media(max-width:1000px){.schedule-select-grid{grid-template-columns:1fr}.schedule-action-stack{align-items:stretch;max-width:320px}}
+#scheduleReusePreview{color-scheme:dark;box-sizing:border-box;width:min(510px,calc(100% - 32px));max-height:calc(100dvh - 32px);margin:auto;padding:26px;overflow:auto;border-radius:20px;border:1px solid #35576f;background:#102235;color:#dcebf7;box-shadow:0 22px 80px #000a}
+#scheduleReusePreview::backdrop{background:rgba(2,9,18,.78);backdrop-filter:blur(4px)}
+#scheduleReusePreview .schedule-preview-icon{width:44px;height:44px;display:grid;place-items:center;border-radius:13px;background:#173b56;color:#8acaff;margin-bottom:15px}
+.schedule-preview-icon svg{width:24px;height:24px}
+#scheduleReusePreview h2{font-size:22px;margin:0 0 7px;color:#fff}
+#scheduleReusePreview p{font-size:13px;line-height:1.55;margin:0 0 15px;color:#b5c8d8}
+.schedule-preview-dates{display:grid;grid-template-columns:1fr 20px 1fr;align-items:center;gap:11px;margin-top:19px}
+.schedule-preview-dates>div{padding:12px;background:#091928;border:1px solid #29465d;border-radius:9px;min-width:0}
+.schedule-preview-dates span{display:block;font-size:10px;color:#90a9bd;margin-bottom:5px}
+.schedule-preview-dates strong{font-size:12px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+.schedule-preview-dates>svg{width:20px;height:20px;color:#6ea8d4}
+.schedule-preview-stats{font-size:12px;color:#9ccfff;margin:13px 0 14px}
+#scheduleReusePreview .schedule-preview-warning{color:#ffd190;background:#382a1c;border:1px solid #6a4f2b;border-radius:8px;padding:9px 11px}
+.schedule-preview-warning[hidden]{display:none!important}
+#scheduleReusePreview .schedule-preview-note{border-top:1px solid #2b4358;padding-top:13px;font-size:12px}
+.schedule-preview-actions{display:flex;justify-content:flex-end;gap:10px}
+.schedule-preview-actions button{padding:10px 19px;border-radius:9px;border:1px solid #405d75;background:#192e42;color:#d8e8f4;font-size:12px;font-weight:700;cursor:pointer}
+#schedulePreviewApply{background:#1475df;border-color:#3797fa;color:#fff}
+.schedule-preview-actions button:focus-visible{outline:2px solid #8bbcff;outline-offset:3px}
+@media(max-width:420px){#scheduleReusePreview{padding:20px}.schedule-preview-dates{grid-template-columns:1fr}.schedule-preview-dates>svg{display:none}}
+
+.schedule-action-note{margin:8px 0;padding:9px 12px;border:1px solid #73542f;background:#2c2216;color:#f1d4ab;border-radius:8px;font-size:12px;line-height:1.5}
+.schedule-action-note[hidden]{display:none!important}
