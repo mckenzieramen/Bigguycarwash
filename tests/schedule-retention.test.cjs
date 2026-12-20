@@ -8,7 +8,7 @@ const clone=v=>JSON.parse(JSON.stringify(v));
 function mock(){
  const records={a:{id:'a',name:'A',start:'07:00',weeklySchedules:Object.fromEntries(weeks.map(w=>[w,{Monday:'site1'}]))},b:{id:'b',faceEnrolled:true,weeklySchedules:{[weeks[0]]:{Monday:'off'},[weeks[5]]:{Monday:'site2'}}}};
  const attendance={id:'attendance1',clockIn:'07:00',date:'2026-12-21'};
- let failed=false,reads=0;const DELETE=Symbol('delete');const listeners={};
+ let failed=false,reads=0,requests=0,conflict=false;const DELETE=Symbol('delete');const listeners={};
  const ref=id=>({id});
  const doc=id=>({id,ref:ref(id),exists:!!records[id],data:()=>clone(records[id])});
  const collectionSnapshot=key=>({docs:key==='bigguys_employees'?Object.keys(records).map(doc):key==='bigguys_attendance'?[{id:attendance.id,data:()=>clone(attendance)}]:[]});
@@ -17,12 +17,31 @@ function mock(){
   doc:key=>({get:async()=>({exists:true,data:()=>key.endsWith('migration')?{legacyMigrated:true}:{} }),onSnapshot:cb=>{listeners[key]=cb;return()=>delete listeners[key]}}),
   runTransaction:async fn=>{const writes=[];const result=await fn({get:async r=>doc(r.id),update:(r,p)=>writes.push([r.id,p])});if(failed)throw Error('Quota exceeded');for(const [id,p] of writes)for(const [key,val] of Object.entries(p)){if(key.startsWith('weeklySchedules.')){const k=key.slice(16);records[id].weeklySchedules??={};if(val===DELETE)delete records[id].weeklySchedules[k];else records[id].weeklySchedules[k]=clone(val);}else records[id][key]=val;}return result;}
  };
- const auth={currentUser:{isAnonymous:false},authStateReady:async()=>{}};
+ const auth={currentUser:{isAnonymous:false,getIdToken:async()=>'mock-token'},authStateReady:async()=>{}};
  const firestore=Object.assign(()=>db,{FieldValue:{delete:()=>DELETE,serverTimestamp:()=>123}});
  const firebase={apps:[{}],firestore,auth:()=>auth};
  const window={firebase,BIGGUYS_FIREBASE_CONFIG:{apiKey:'mock',authDomain:'mock',projectId:'mock',appId:'mock'}};
- vm.runInNewContext(source,{window,firebase,console,setTimeout,clearTimeout});
- return {cloud:window.BigGuysCloud,records,attendance,fail:()=>failed=true,reads:()=>reads,emit:()=>{for(const key of ['bigguys_employees','bigguys_faces','bigguys_attendance','bigguys_sales','bigguys_reports'])listeners[key](collectionSnapshot(key));listeners['bigguys_meta/attendance']({exists:false});}};
+ const encode=v=>v===null?{nullValue:null}:typeof v==='object'?{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,encode(x)]))}}:typeof v==='boolean'?{booleanValue:v}:{stringValue:String(v)};
+ const decode=v=>v.mapValue?Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decode(x)])):Object.values(v)[0];
+ const response=(status,payload)=>({status,ok:status>=200&&status<300,json:async()=>payload});
+ const fetch=async(url,options)=>{
+  requests++;assert.equal(options.headers.Authorization,'Bearer mock-token');
+  if(!options.body){
+   reads++;
+   return response(200,{documents:Object.entries(records).map(([id,e])=>({name:'projects/mock/databases/(default)/documents/bigguys_employees/'+id,updateTime:'2026-12-21T00:00:00Z',fields:encode(e).mapValue.fields}))});
+  }
+  if(failed)return response(429,{error:{status:'RESOURCE_EXHAUSTED',message:'Quota exceeded'}});
+  if(conflict)return response(400,{error:{status:'FAILED_PRECONDITION',message:'Concurrent change'}});
+  const {writes}=JSON.parse(options.body);
+  for(const write of writes){
+   assert.deepEqual(write.updateMask.fieldPaths,['weeklySchedules']);
+   assert.equal(write.currentDocument.updateTime,'2026-12-21T00:00:00Z');
+   records[write.update.name.split('/').pop()].weeklySchedules=decode(write.update.fields.weeklySchedules);
+  }
+  return response(200,{writeResults:writes.map(()=>({}))});
+ };
+ vm.runInNewContext(source,{window,firebase,console,setTimeout,clearTimeout,fetch,AbortController});
+ return {cloud:window.BigGuysCloud,records,attendance,fail:()=>failed=true,conflict:()=>conflict=true,requests:()=>requests,reads:()=>reads,emit:()=>{for(const key of ['bigguys_employees','bigguys_faces','bigguys_attendance','bigguys_sales','bigguys_reports'])listeners[key](collectionSnapshot(key));listeners['bigguys_meta/attendance']({exists:false});}};
 }
 function keys(records){return [...new Set(Object.values(records).flatMap(e=>Object.keys(e.weeklySchedules)))].sort();}
 test('new save prunes all older weeks atomically, retains four and other fields',async()=>{
@@ -35,7 +54,7 @@ test('new save prunes all older weeks atomically, retains four and other fields'
 });
 test('quota failure does not delete or save anything',async()=>{
  const m=mock();const before=clone(m.records);m.fail();
- await assert.rejects(m.cloud.saveScheduleWeek('2026-12-28',{}),/Quota exceeded/);
+ await assert.rejects(m.cloud.saveScheduleWeek('2026-12-28',{}),/quota exceeded/i);
  assert.deepEqual(m.records,before);
 });
 test('explicit deletion removes just the selected week',async()=>{
@@ -71,6 +90,19 @@ test('standalone cleanup removes old schedules without a new save, matching eigh
 });
 test('standalone cleanup quota failure leaves original schedule keys intact',async()=>{
  const m=mock();const before=clone(m.records);m.fail();
- await assert.rejects(m.cloud.pruneScheduleWeeks(),/Quota exceeded/);
+ await assert.rejects(m.cloud.pruneScheduleWeeks(),/quota exceeded/i);
+ assert.deepEqual(m.records,before);
+});
+
+test('quota response pauses all schedule operations without more requests',async()=>{
+ const m=mock();m.fail();await assert.rejects(m.cloud.pruneScheduleWeeks(),/quota exceeded/i);
+ const requests=m.requests();assert.equal(requests,2);
+ await assert.rejects(m.cloud.deleteScheduleWeek(weeks[0]),/quota exceeded/i);
+ await assert.rejects(m.cloud.saveScheduleWeek('2026-12-28',{}),/quota exceeded/i);
+ assert.equal(m.requests(),requests);
+});
+test('concurrent employee update rejects conditional commit without overwriting any data',async()=>{
+ const m=mock();const before=clone(m.records);m.conflict();
+ await assert.rejects(m.cloud.saveScheduleWeek('2026-12-28',{}),/Concurrent change/);
  assert.deepEqual(m.records,before);
 });
