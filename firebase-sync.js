@@ -327,7 +327,18 @@
         tx.set(ref,{clockOut:record.clockOut,clockOutAt:record.clockOutAt,punchType:"out",updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
       });
     } else {
-      await ref.set({...record,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+      if(!isAdmin())throw new Error('Admin authentication required to manage absences.');
+      await db.runTransaction(async tx=>{
+        const snap=await tx.get(ref);
+        const existing=snap.exists?(snap.data()||{}):{};
+        // Never overwrite a concurrent DTR punch, submitted form, or existing
+        // attendance with an automatically generated absence.
+        if(record.punchType==="automatic"&&snap.exists)return;
+        if(existing.clockIn||existing.clockOut)throw new Error('A DTR punch already exists; refresh and review attendance.');
+        if(record.status==="absent"&&(existing.status==="excuse"||existing.absenceFormSubmitted))
+          throw new Error('An absence form has already been recorded.');
+        tx.set(ref,{...record,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+      });
     }
     if(snapshot)await db.doc('bigguys_meta/attendance').set({lastFaceCapture:snapshot,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
     return readCloud();

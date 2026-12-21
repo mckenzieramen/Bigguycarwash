@@ -122,17 +122,17 @@ function previousDayPenaltyApplies(emp,date){
 function effectiveCommissionRate(emp,date,status){return String(status||"").toLowerCase()==="early"?commRate(status):(previousDayPenaltyApplies(emp,date)?0.30:commRate(status));}
 async function ensureAutomaticAbsences(){
  if(!window.BigGuysCloud?.isAdmin?.()||!window.BigGuysCloud?.getStatus?.().ready||window.BigGuysCloud?.getStatus?.().lastSyncError)return;
- const yesterday=previousDate(today()),pending=[];
+ const yesterday=priorCalendarDay(today()),pending=[];
  if(yesterday<ATTENDANCE_START_DATE)return;
  for(const e of state.employees){
-   if(isBeforeHire(e,yesterday)||isEmployeeOff(e,yesterday))continue;
+   if(isBeforeHire(e,yesterday)||!scheduledSiteId(e,yesterday)||isEmployeeOff(e,yesterday))continue;
    const existing=state.attendance.find(x=>String(x.employeeId)===String(e.id)&&x.date===yesterday);
    if(existing)continue;
-   pending.push({id:`attendance_${String(e.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${yesterday}`,employeeId:e.id,date:yesterday,status:"absent",punchType:"automatic",markedAbsentAt:new Date().toISOString(),autoAbsent:true});
+   pending.push({id:`attendance_${String(e.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${yesterday}`,employeeId:e.id,date:yesterday,status:"absent",punchType:"automatic",markedAbsentAt:new Date().toISOString(),autoAbsent:true,scheduledSiteId:scheduledSiteId(e,yesterday)});
  }
  if(!pending.length)return;
  try{
-   for(const record of pending){state.attendance.push(record);if(window.BigGuysCloud?.saveAttendance)state=await window.BigGuysCloud.saveAttendance(record);}
+   for(const record of pending){if(window.BigGuysCloud?.saveAttendance)state=await window.BigGuysCloud.saveAttendance(record);}
    cacheState();refresh();
  }catch(err){console.error("Automatic absent marking failed:",err);}
 }
@@ -297,11 +297,16 @@ function renderAttendanceAdmin(date){
    let action="—";
    if(off && !a) status="off";
    else if(a?.clockIn) action='<button type="button" class="small-action edit-clock-in">EDIT TIME IN</button>';
-   else if(!a) action=`<button type="button" class="small-action mark-excuse" data-id="${e.id}" data-date="${target}">MARK EXCUSE</button>`;
+   else if(!a||["absent","awol"].includes(String(a.status).toLowerCase())){
+     action=`<button type="button" class="small-action mark-excuse" data-id="${e.id}" data-date="${target}">RECORD ABSENCE FORM</button>`;
+     if(target<today()&&!isBeforeHire(e,target)&&!off&&((a?.autoAbsent&&!a.scheduledSiteId&&!scheduledSiteId(e,target))||(!a&&scheduledSiteId(e,target))))
+       action+=` <button type="button" class="small-action confirm-absence" data-id="${e.id}" data-date="${target}">CONFIRM ABSENCE</button>`;
+   }
    return [e.id,e.name,a?.scheduledStart||e.start,a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  });
  $("attendanceTable").innerHTML=table(rows,["ID","Employee","Scheduled","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"]);
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
+ document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
  $("attendanceTable").querySelectorAll("tbody tr").forEach((row,index)=>{
    const button=row.querySelector(".edit-clock-in");
    if(!button)return;
@@ -368,16 +373,30 @@ function openAdminTimeEditor(employee,record){
 }
 async function markEmployeeExcuse(employeeId,date){
  const e=state.employees.find(x=>String(x.id)===String(employeeId));
- if(!e||!date||date<ATTENDANCE_START_DATE)return;
+ if(!e||!date||date<ATTENDANCE_START_DATE||isBeforeHire(e,date))return;
+ if(!window.BigGuysCloud?.isAdmin?.()){alert("Admin sign-in is required.");return;}
  if(isEmployeeOff(e,date)){alert(`${e.name} is scheduled OFF on ${date}.`);return;}
  const existing=attendanceForEmployeeDate(employeeId,date);
  if(existing?.clockIn){alert("This employee already has a Time In record for this date.");return;}
- const record={...(existing||{}),id:existing?.id||`attendance_${String(employeeId).replace(/[^a-zA-Z0-9_-]/g,"_")}_${date}`,employeeId,date,status:"excuse",punchType:"manual",markedExcuseAt:new Date().toISOString()};
+ if(!confirm(`Confirm that ${e.name} submitted an absence form for ${date}? This will remove the monthly absence incentive adjustment.`))return;
+ const record={...(existing||{}),id:existing?.id||`attendance_${String(employeeId).replace(/[^a-zA-Z0-9_-]/g,"_")}_${date}`,employeeId,date,status:"excuse",punchType:"manual",markedExcuseAt:new Date().toISOString(),absenceFormSubmitted:true,autoAbsent:false};
  try{
-   if(existing){const idx=state.attendance.findIndex(x=>x.id===existing.id);if(idx>=0)state.attendance[idx]=record;}else state.attendance.push(record);
-   if(window.BigGuysCloud?.saveAttendance)state=await window.BigGuysCloud.saveAttendance(record);else state=await save();
+   if(!window.BigGuysCloud?.saveAttendance)throw new Error("Firebase connection required to record an absence form.");
+   state=await window.BigGuysCloud.saveAttendance(record);
    cacheState();refresh();
  }catch(err){console.error("Mark excuse failed",err);alert(`Unable to mark excuse: ${err?.code||err?.message||err}`);}
+}
+async function confirmEmployeeAbsence(employeeId,date){
+ const employee=state.employees.find(e=>String(e.id)===String(employeeId));
+ if(!employee||!date||date<ATTENDANCE_START_DATE||date>=today()||isBeforeHire(employee,date)||isEmployeeOff(employee,date))return;
+ const existing=attendanceForEmployeeDate(employeeId,date);
+ if(existing?.clockIn||existing?.status==="excuse"||existing?.absenceFormSubmitted)return;
+ const cloud=window.BigGuysCloud;
+ if(!cloud?.isAdmin?.()||!cloud.saveAttendance){alert("Admin Firebase connection is required.");return;}
+ if(!confirm(`Confirm that ${employee.name} was scheduled to work on ${date}, was absent, and did not submit an absence form? This records a ₱500 monthly incentive adjustment.`))return;
+ const record={...(existing||{}),id:existing?.id||`attendance_${String(employeeId).replace(/[^a-zA-Z0-9_-]/g,"_")}_${date}`,employeeId,date,status:"absent",punchType:"manual",absenceConfirmed:true,autoAbsent:false,absenceFormSubmitted:false,markedAbsentAt:new Date().toISOString()};
+ try{state=await cloud.saveAttendance(record);cacheState();refresh();}
+ catch(err){alert(`Unable to confirm absence: ${err?.message||err}`);}
 }
 function mondayOfWeek(dateValue){
  const raw=/^\d{4}-\d{2}-\d{2}$/.test(String(dateValue||""))?String(dateValue):today();
@@ -1128,6 +1147,8 @@ document.querySelectorAll(".delete-employee").forEach(btn=>btn.onclick=()=>delet
  wrapAllTableScrolls();
  bindHorizontalScrollPersistence();
  renderPayroll();
+ if(!$("incentives")?.classList.contains("hidden"))renderIncentives();
+ if(!$("thirteenthPay")?.classList.contains("hidden"))renderThirteenth();
  const top=state.employees.map(e=>({name:e.name,sales:state.sales.filter(s=>s.date===d&&s.employeeId===e.id).reduce((t,s)=>t+Number(s.amount||0),0)})).filter(x=>x.sales>0).sort((a,b)=>b.sales-a.sales);
  $("topSalesToday").innerHTML=table(top.slice(0,6).map((x,i)=>[i+1,x.name,money(x.sales)]),["#","Employee","Sales"]);
  const types={full:"Full Time",semi:"Semi Full Time",part:"Part Time"}; const counts={};state.employees.forEach(e=>counts[e.type]=(counts[e.type]||0)+1);$("employeeTypeSummary").innerHTML=table(Object.keys(counts).map(k=>[types[k]||k,counts[k]]),["Type","Count"]);
@@ -1469,6 +1490,103 @@ function renderPayroll(){
    dailyHost.scrollTop=top;dailyHost.scrollLeft=left;
  }
 }
+function priorCalendarDay(date){
+ const d=new Date(date+"T00:00:00Z");d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10);
+}
+function benefitText(value){
+ return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function cents(value){const n=Number(value);return Number.isFinite(n)?Math.round(n*100):0;}
+function incentiveForDay(employee,date,record,asOf,scheduled,off){
+ if(date<ATTENDANCE_START_DATE||date>asOf||isBeforeHire(employee,date))return null;
+ const status=String(record?.status||"").toLowerCase();
+ if(isWorkedAttendance(record)){
+   const actual=displayedAttendanceStatus(employee,date,record);
+   if(actual==="late")return {date,status:"Late",adjustment:-300,kind:"late"};
+   if(actual==="early"||actual==="ontime")return {date,status:actual==="early"?"Early":"On time",adjustment:100,kind:"earned"};
+   return {date,status:"Review attendance status",adjustment:0,kind:"review"};
+ }
+ if(status==="excuse"||record?.absenceFormSubmitted)return {date,status:"Absence form received / excused",adjustment:0,kind:"excused"};
+ if(off||status==="off")return null;
+ if(status==="absent"||status==="awol"){
+   if(date>=asOf)return null;
+   // Legacy automatic absences may have been generated even without a saved
+   // schedule; only apply the adjustment when a shift or admin confirmation exists.
+   if(record.autoAbsent&&!record.scheduledSiteId&&!scheduled&&!record.absenceConfirmed)
+     return {date,status:"Review: automatic absence without verified schedule",adjustment:0,kind:"review"};
+   return {date,status:"Absent — no form",adjustment:-500,kind:"absent"};
+ }
+ if(date<asOf&&scheduled)return {date,status:"Review: scheduled shift has no DTR record",adjustment:0,kind:"review"};
+ return null;
+}
+function monthlyIncentive(employee,month,asOf=today()){
+ const days=payrollDates(month).map(date=>incentiveForDay(employee,date,attendanceForEmployeeDate(employee.id,date),asOf,scheduledSiteId(employee,date),isEmployeeOff(employee,date))).filter(Boolean);
+ const earned=days.filter(d=>d.kind==="earned").length,late=days.filter(d=>d.kind==="late").length,absent=days.filter(d=>d.kind==="absent").length;
+ const reward=earned*100,deductions=late*300+absent*500;
+ return {employee,days,earned,late,absent,excused:days.filter(d=>d.kind==="excused").length,review:days.filter(d=>d.kind==="review").length,reward,deductions,balance:Math.max(0,reward-deductions)};
+}
+function benefitEmployeeOptions(id,includeAll){
+ const select=$(id);if(!select)return;
+ const opts=(includeAll?'<option value="">All employees</option>':'')+state.employees.map(e=>`<option value="${benefitText(e.id)}">${benefitText(e.name)} (${benefitText(e.id)})</option>`).join("");
+ if(select.dataset.benefitOptions===opts)return;
+ const prior=select.value;select.innerHTML=opts;select.dataset.benefitOptions=opts;
+ if([...select.options].some(o=>o.value===prior))select.value=prior;
+}
+function renderIncentives(){
+ const month=$( "incentiveMonth")?.value||today().slice(0,7);
+ if(!$( "incentiveSummary"))return;
+ $("incentiveMonth").value=month;
+ benefitEmployeeOptions("incentiveEmployee",true);
+ const rows=state.employees.map(e=>monthlyIncentive(e,month));
+ const total=key=>rows.reduce((sum,r)=>sum+r[key],0);
+ $("incentiveSummary").innerHTML=`<div><span>Earned rewards</span><b>${money(total("reward"))}</b></div><div><span>Attendance adjustments</span><b>−${money(total("deductions"))}</b></div><div><span>Net incentive</span><b>${money(total("balance"))}</b></div><div><span>Dates to review</span><b>${total("review")}</b></div>`;
+ $("incentiveTable").innerHTML=table(rows.map(r=>[benefitText(r.employee.name),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]);
+ $("incentiveReviewNote").textContent=(total("review")?"Unverified or missing attendance is not penalized until reviewed. ":"")+"These are monthly calculations, not deductions from wages or automatic payments. Review earlier periods against the policy effective date before release.";
+ const selected=$("incentiveEmployee")?.value||"";
+ const detail=rows.filter(r=>!selected||String(r.employee.id)===selected).flatMap(r=>r.days.map(d=>[d.date,benefitText(r.employee.name),d.status,d.adjustment<0?"−"+money(-d.adjustment):d.adjustment>0?"+"+money(d.adjustment):money(0)]));
+ detail.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
+ $("incentiveDetail").innerHTML=table(detail,["Date","Employee","Attendance / review","Incentive adjustment"]);
+}
+function annualThirteenth(employee,year,asOf=today()){
+ const months=Array.from({length:12},(_,i)=>({month:`${year}-${String(i+1).padStart(2,"0")}`,sales:0,earnings:0,regular:0,days:0}));
+ const dailySales=new Map();
+ for(const sale of state.sales){
+   const date=String(sale.date||"");
+   if(String(sale.employeeId)!==String(employee.id)||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!date.startsWith(year+"-")||date>asOf||isBeforeHire(employee,date))continue;
+   const month=months[Number(date.slice(5,7))-1];if(!month)continue;
+   dailySales.set(date,(dailySales.get(date)||0)+cents(sale.amount));
+ }
+ for(const [date,sales] of dailySales){
+   const month=months[Number(date.slice(5,7))-1];
+   month.sales+=sales;month.earnings+=Math.round(sales*0.4);
+ }
+ for(const month of months){
+   for(const date of payrollDates(month.month)){
+     if(date>asOf||isBeforeHire(employee,date))continue;
+     const record=attendanceForEmployeeDate(employee.id,date);
+     if(!isWorkedAttendance(record))continue;
+     month.days++;month.regular+=cents(pay(employee,date));
+   }
+ }
+ const sum=key=>months.reduce((t,m)=>t+m[key],0);
+ const sales=sum("sales"),earnings=sum("earnings"),regular=sum("regular");
+ return {employee,months,sales,earnings,regular,estimate:Math.round(earnings/12),regularEstimate:Math.round(regular/12)};
+}
+function renderThirteenth(){
+ const yearInput=$("thirteenthYear");if(!yearInput)return;
+ const currentYear=today().slice(0,4);
+ if(!/^\d{4}$/.test(yearInput.value)||Number(yearInput.value)<2000||Number(yearInput.value)>Number(currentYear))yearInput.value=currentYear;
+ const year=yearInput.value;yearInput.max=currentYear;
+ benefitEmployeeOptions("thirteenthEmployee",false);
+ const rows=state.employees.map(e=>annualThirteenth(e,year));
+ const sum=key=>rows.reduce((total,r)=>total+r[key],0);
+ const php=value=>money(value/100);
+ $("thirteenthSummary").innerHTML=`<div><span>Assigned sales</span><b>${php(sum("sales"))}</b></div><div><span>40% earnings basis</span><b>${php(sum("earnings"))}</b></div><div><span>13th month estimate</span><b>${php(sum("estimate"))}</b></div><div><span>Employees</span><b>${rows.length}</b></div>`;
+ $("thirteenthTable").innerHTML=table(rows.map(r=>[benefitText(r.employee.name),php(r.sales),php(r.earnings),php(r.estimate),php(r.regularEstimate),r.regularEstimate>r.estimate?'Review: recorded regular pay is higher':'Review full-year basic salary']),["Employee","Annual assigned sales","40% earnings basis","13th month estimate (÷12)","Recorded regular pay (÷12)","Review before payment"]);
+ const r=rows.find(r=>String(r.employee.id)===$("thirteenthEmployee")?.value);
+ $("thirteenthDetail").innerHTML=r?table(r.months.map(m=>[m.month,php(m.sales),php(m.earnings),php(m.regular),m.days]),["Month","Assigned sales","40% earnings","Recorded regular payroll","DTR days"]):'<p class="muted">Select an employee to view the twelve-month breakdown.</p>';
+}
+
 function renderEmployeeDtr(id){
  const box=$("employeeDtrProfile"); if(!box)return;
  const e=state.employees.find(x=>String(x.id)===String(id));
@@ -1713,6 +1831,10 @@ $("dtrEmployeeSelect")?.addEventListener("change",e=>{
  });
 });
 $("payrollMonth")?.addEventListener("change",renderPayroll);
+$("incentiveMonth")?.addEventListener("change",renderIncentives);
+$("incentiveEmployee")?.addEventListener("change",renderIncentives);
+$("thirteenthYear")?.addEventListener("change",renderThirteenth);
+$("thirteenthEmployee")?.addEventListener("change",renderThirteenth);
 $("salesViewDate")?.addEventListener("change",()=>renderSalesPage("daily"));
 $("attendanceDate")?.addEventListener("change",()=>renderAttendanceAdmin(attendanceDateValue()));
 $("scheduleWeekOf")?.addEventListener("change",()=>{
@@ -1764,6 +1886,8 @@ renderSchedules();
 let salesDayKey=today();setInterval(()=>{const d=today();if(d!==salesDayKey){salesDayKey=d;ensureAutomaticAbsences();if($("salesViewDate"))$("salesViewDate").value=d;if(!$('sales').classList.contains('hidden'))renderSalesPage('daily');}},1000);
 
 $("payrollMonth").value=today().slice(0,7);
+$("incentiveMonth").value=today().slice(0,7);
+$("thirteenthYear").value=today().slice(0,4);
 
 function updateAdminClock(){
  const n=new Date();
@@ -1791,6 +1915,8 @@ function activateTab(tab){
  const panel=$(tab);if(panel)panel.classList.remove("hidden");
  if(tab!=="sales")document.getElementById("salesSubnav")?.classList.remove("open");
  if(tab==="attendance")renderAttendanceAdmin(attendanceDateValue());
+ if(tab==="incentives")renderIncentives();
+ if(tab==="thirteenthPay")renderThirteenth();
  if(tab==="schedules")renderSchedules();
  document.getElementById("adminSidebar")?.classList.remove("open");
 }
