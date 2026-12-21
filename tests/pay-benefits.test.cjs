@@ -63,3 +63,27 @@ test('both admin pages have month/year selectors and live refresh; absence form 
  assert.match(src,/\["absent","awol"\]\.includes\(String\(a.status\)\.toLowerCase\(\)\)/);
  assert.match(src,/absenceFormSubmitted:true/);
 });
+
+test('all benefit and monthly payroll tables have accessible independent scroll containers',()=>{
+ const css=fs.readFileSync(path.join(__dirname,'../styles.css'),'utf8');
+ for(const id of ['payrollTable','incentiveTable','incentiveDetail','thirteenthTable','thirteenthDetail']){
+   assert.match(html,new RegExp('id="'+id+'" class="table-scroll benefit-table-scroll" tabindex="0" role="region" aria-label="[^"]+"'));
+   assert.ok(src.includes('renderBenefitTable("'+id+'"'));
+ }
+ assert.match(css,/\.benefit-table-scroll\.table-scroll\{[^}]*max-height:[^}]*overflow:auto/);
+ assert.match(css,/\.benefit-table-scroll \.table thead th\{position:sticky;top:0;/);
+});
+test('benefit scroll positions survive markup refresh, reset when a filter changes, and avoid replacing identical markup',()=>{
+ let writes=0,markup='';
+ const host={dataset:{},scrollTop:0,scrollLeft:0,get innerHTML(){return markup},set innerHTML(value){markup=value;writes++;this.scrollTop=0;this.scrollLeft=0;}};
+ const ctx={$:()=>host};
+ vm.runInNewContext(src.slice(src.indexOf('function renderBenefitTable('),src.indexOf('function renderIncentives(')),ctx);
+ ctx.renderBenefitTable('incentiveDetail','first','dec-e1');
+ host.scrollTop=360;host.scrollLeft=110;
+ ctx.renderBenefitTable('incentiveDetail','first','dec-e1');
+ assert.equal(writes,1);assert.equal(host.scrollTop,360);assert.equal(host.scrollLeft,110);
+ ctx.renderBenefitTable('incentiveDetail','updated','dec-e1');
+ assert.equal(writes,2);assert.equal(host.scrollTop,360);assert.equal(host.scrollLeft,110);
+ ctx.renderBenefitTable('incentiveDetail','updated','dec-e2');
+ assert.equal(host.scrollTop,0);assert.equal(host.scrollLeft,0);
+});

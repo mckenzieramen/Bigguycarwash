@@ -273,3 +273,29 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .schedule-preview-dates label{display:block;font-size:10px;color:#90a9bd;margin-bottom:7px}
 #schedulePreviewSource{width:100%;min-width:0;border:1px solid #466987;border-radius:7px;padding:8px;color:#e1effb;background:#10263a;font-size:12px;cursor:pointer}
 #schedulePreviewApply:disabled{opacity:.5;cursor:not-allowed}
+
+/* V98: use self-contained ledger scroll areas instead of stretching the page. */
+.benefit-table-scroll.table-scroll{
+  max-height:clamp(250px,48vh,460px);
+  max-width:100%;
+  min-width:0;
+  overflow:auto;
+  scrollbar-width:auto;
+  scrollbar-color:#315675 #0a1725;
+  scrollbar-gutter:stable;
+  overscroll-behavior-x:contain;
+  overscroll-behavior-y:auto;
+  -webkit-overflow-scrolling:touch;
+  touch-action:pan-x pan-y;
+  overflow-anchor:none;
+}
+.benefit-table-scroll:focus-visible{outline:2px solid #53a7ff;outline-offset:3px;}
+.benefit-table-scroll>.table{min-width:max-content;width:100%;}
+.benefit-table-scroll .table thead th{position:sticky;top:0;z-index:2;background:#10283d;}
+@media(max-width:700px){
+  .benefit-table-scroll.table-scroll{max-height:clamp(220px,48vh,360px);}
+}
+@media print{
+  .benefit-table-scroll.table-scroll{max-height:none;overflow:visible;scrollbar-gutter:auto;}
+  .benefit-table-scroll .table thead th{position:static;}
+}

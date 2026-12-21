@@ -256,7 +256,7 @@ function wrapTableScroll(id){
  wrap.appendChild(t);
 }
 function wrapAllTableScrolls(){
- ['overviewAttendance','employeeTable','attendanceTable','salesTable','payrollTable','reportOutput','reportMonthlyEmployees','topSalesToday','employeeTypeSummary','recentSales'].forEach(wrapTableScroll);
+ ['overviewAttendance','employeeTable','attendanceTable','salesTable','reportOutput','reportMonthlyEmployees','topSalesToday','employeeTypeSummary','recentSales'].forEach(wrapTableScroll);
 }
 
 function attendanceForEmployeeDate(employeeId,date){
@@ -1078,7 +1078,7 @@ function scrollContainerKey(el,i=0){
 function getHorizontalScrollContainers(){
  const seen=new Set(),out=[];
  ['.table-scroll','.dtr-table-wrap','.report-box','.sales-period-table','#employeeTable'].forEach(sel=>document.querySelectorAll(sel).forEach(el=>{
-   if(seen.has(el)||el.scrollWidth<=el.clientWidth)return;
+   if(seen.has(el)||el.classList.contains("benefit-table-scroll")||el.scrollWidth<=el.clientWidth)return;
    seen.add(el);out.push(el);
  }));
  return out;
@@ -1470,7 +1470,7 @@ function renderPayroll(){
  const worked=rows.reduce((t,r)=>t+r.days,0);
  if($("payrollPeriodLabel"))$("payrollPeriodLabel").textContent=`${month} • ${dates[0]} to ${dates[dates.length-1]}`;
  if($("payrollSummary"))$("payrollSummary").innerHTML=`<div><span>Monthly Payroll</span><b>${money(total)}</b></div><div><span>Employees</span><b>${rows.length}</b></div><div><span>Work / Attendance Days</span><b>${worked}</b></div><div><span>Highest Accumulated</span><b>${money(rows[0]?.accumulated||0)}</b></div>`;
- if($("payrollTable"))$("payrollTable").innerHTML=table(rows.map((r,i)=>[i+1,r.e.name,r.e.type,r.days,money(r.totalSales),money(r.totalCommission),money(r.accumulated)]),["#","Employee","Type","Days Worked","Sales","Commission","Accumulated Pay"]);
+ renderBenefitTable("payrollTable",table(rows.map((r,i)=>[i+1,r.e.name,r.e.type,r.days,money(r.totalSales),money(r.totalCommission),money(r.accumulated)]),["#","Employee","Type","Days Worked","Sales","Commission","Accumulated Pay"]),month);
  let running={}; const daily=[];
  dates.forEach(date=>state.employees.forEach(e=>{
    const a=state.attendance.find(x=>String(x.employeeId)===String(e.id)&&x.date===date); if(!isWorkedAttendance(a))return;
@@ -1532,6 +1532,16 @@ function benefitEmployeeOptions(id,includeAll){
  const prior=select.value;select.innerHTML=opts;select.dataset.benefitOptions=opts;
  if([...select.options].some(o=>o.value===prior))select.value=prior;
 }
+// Benefit/summary tables own both scroll axes. Keep the user's place on live
+// refresh, but start at the first row and column after a filter change.
+function renderBenefitTable(id,markup,context){
+ const host=$(id);if(!host)return;
+ const same=host.dataset.tableContext===context;
+ const top=same?host.scrollTop:0,left=same?host.scrollLeft:0;
+ if(host.innerHTML!==markup)host.innerHTML=markup;
+ host.dataset.tableContext=context;
+ host.scrollTop=top;host.scrollLeft=left;
+}
 function renderIncentives(){
  const month=$( "incentiveMonth")?.value||today().slice(0,7);
  if(!$( "incentiveSummary"))return;
@@ -1540,12 +1550,12 @@ function renderIncentives(){
  const rows=state.employees.map(e=>monthlyIncentive(e,month));
  const total=key=>rows.reduce((sum,r)=>sum+r[key],0);
  $("incentiveSummary").innerHTML=`<div><span>Earned rewards</span><b>${money(total("reward"))}</b></div><div><span>Attendance adjustments</span><b>−${money(total("deductions"))}</b></div><div><span>Net incentive</span><b>${money(total("balance"))}</b></div><div><span>Dates to review</span><b>${total("review")}</b></div>`;
- $("incentiveTable").innerHTML=table(rows.map(r=>[benefitText(r.employee.name),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]);
+ renderBenefitTable("incentiveTable",table(rows.map(r=>[benefitText(r.employee.name),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]),month);
  $("incentiveReviewNote").textContent=(total("review")?"Unverified or missing attendance is not penalized until reviewed. ":"")+"These are monthly calculations, not deductions from wages or automatic payments. Review earlier periods against the policy effective date before release.";
  const selected=$("incentiveEmployee")?.value||"";
  const detail=rows.filter(r=>!selected||String(r.employee.id)===selected).flatMap(r=>r.days.map(d=>[d.date,benefitText(r.employee.name),d.status,d.adjustment<0?"−"+money(-d.adjustment):d.adjustment>0?"+"+money(d.adjustment):money(0)]));
  detail.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
- $("incentiveDetail").innerHTML=table(detail,["Date","Employee","Attendance / review","Incentive adjustment"]);
+ renderBenefitTable("incentiveDetail",table(detail,["Date","Employee","Attendance / review","Incentive adjustment"]),JSON.stringify([month,selected]));
 }
 function annualThirteenth(employee,year,asOf=today()){
  const months=Array.from({length:12},(_,i)=>({month:`${year}-${String(i+1).padStart(2,"0")}`,sales:0,earnings:0,regular:0,days:0}));
@@ -1582,9 +1592,9 @@ function renderThirteenth(){
  const sum=key=>rows.reduce((total,r)=>total+r[key],0);
  const php=value=>money(value/100);
  $("thirteenthSummary").innerHTML=`<div><span>Assigned sales</span><b>${php(sum("sales"))}</b></div><div><span>40% earnings basis</span><b>${php(sum("earnings"))}</b></div><div><span>13th month estimate</span><b>${php(sum("estimate"))}</b></div><div><span>Employees</span><b>${rows.length}</b></div>`;
- $("thirteenthTable").innerHTML=table(rows.map(r=>[benefitText(r.employee.name),php(r.sales),php(r.earnings),php(r.estimate),php(r.regularEstimate),r.regularEstimate>r.estimate?'Review: recorded regular pay is higher':'Review full-year basic salary']),["Employee","Annual assigned sales","40% earnings basis","13th month estimate (÷12)","Recorded regular pay (÷12)","Review before payment"]);
+ renderBenefitTable("thirteenthTable",table(rows.map(r=>[benefitText(r.employee.name),php(r.sales),php(r.earnings),php(r.estimate),php(r.regularEstimate),r.regularEstimate>r.estimate?'Review: recorded regular pay is higher':'Review full-year basic salary']),["Employee","Annual assigned sales","40% earnings basis","13th month estimate (÷12)","Recorded regular pay (÷12)","Review before payment"]),year);
  const r=rows.find(r=>String(r.employee.id)===$("thirteenthEmployee")?.value);
- $("thirteenthDetail").innerHTML=r?table(r.months.map(m=>[m.month,php(m.sales),php(m.earnings),php(m.regular),m.days]),["Month","Assigned sales","40% earnings","Recorded regular payroll","DTR days"]):'<p class="muted">Select an employee to view the twelve-month breakdown.</p>';
+ renderBenefitTable("thirteenthDetail",r?table(r.months.map(m=>[m.month,php(m.sales),php(m.earnings),php(m.regular),m.days]),["Month","Assigned sales","40% earnings","Recorded regular payroll","DTR days"]):'<p class="muted">Select an employee to view the twelve-month breakdown.</p>',JSON.stringify([year,r?.employee.id||""]));
 }
 
 function renderEmployeeDtr(id){
