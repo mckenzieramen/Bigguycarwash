@@ -324,12 +324,18 @@ function renderAttendanceAdmin(date){
      if(target<today()&&!isBeforeHire(e,target)&&!off&&((a?.autoAbsent&&!a.scheduledSiteId&&!scheduledSiteId(e,target))||(!a&&scheduledSiteId(e,target))))
        action+=` <button type="button" class="small-action confirm-absence" data-id="${e.id}" data-date="${target}">CONFIRM ABSENCE</button>`;
    }
-   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
+   const uniform=a?.clockIn?'<select class="uniform-status" aria-label="Uniform compliance">'+[['unchecked','Not checked'],['complete','Complete'],['missing','No uniform']].map(([v,label])=>`<option value="${v}" ${(a.uniformStatus||'unchecked')===v?'selected':''}>${label}</option>`).join('')+'</select>':"—";
+   const daily=incentiveForDay(e,target,a,today(),scheduledSiteId(e,target),off);
+   const incentive=daily?(daily.kind==="review"?"Review":(daily.adjustment>0?"+":daily.adjustment<0?"−":"")+money(Math.abs(daily.adjustment))):"—";
+   const absence=a?.clockIn||off?"—":a?.absenceFormSubmitted||status==="excuse"?"Submitted":a?.absenceConfirmed?"Not submitted":"Pending review";
+   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),uniform,absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  };
- $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
+ $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Uniform","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
  $("attendanceTable").querySelectorAll(".attendance-employee-row").forEach(row=>{
+   const uniform=row.querySelector(".uniform-status");
+   if(uniform){uniform.onchange=async()=>{const employee=state.employees[Number(row.dataset.employeeIndex)];const record=employee&&attendanceForEmployeeDate(employee.id,target);if(!record)return;uniform.disabled=true;try{state=await window.BigGuysCloud.saveUniformStatus(record.id,uniform.value);cacheState();refresh();}catch(err){uniform.value=record.uniformStatus||"unchecked";alert(err?.message||"Unable to save uniform status.");}finally{uniform.disabled=false;}};}
    const button=row.querySelector(".edit-clock-in");
    if(!button)return;
    const employee=state.employees[Number(row.dataset.employeeIndex)];
