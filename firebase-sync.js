@@ -152,13 +152,13 @@
     await initFirebase();
     await auth.authStateReady?.();
     if(!isAdmin())throw new Error('Admin authentication required.');
-    if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start))throw new Error('Enter a valid start time.');
+    if(!window.BigGuysShifts.validShift(start))throw new Error('Choose the 8:00 AM–6:00 PM or 9:00 AM–7:00 PM duty shift.');
     const ref=db.doc(`${C.employees}/${employeeId}`);
     await db.runTransaction(async tx=>{
       const snap=await tx.get(ref);
       if(!snap.exists)throw new Error('Employee no longer exists.');
       if(snap.data().start!==previousStart)throw new Error('Start time changed. Refresh and try again.');
-      tx.update(ref,{start,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      tx.update(ref,{start,shiftId:start,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
     });
     return readCloud();
   }
@@ -272,7 +272,7 @@
         for(const key of drop){if(Object.prototype.hasOwnProperty.call(weekly,key)){delete weekly[key];delete rawWeekly[key];changed=true;}}
         if(!removeOnly&&!pruneOnly){
           const incoming=scheduleMap?.[String(employee.id)]||{};
-          weekly[weekKey]=Object.fromEntries(savedDays.map(day=>[day,incoming[day]||'']));rawWeekly[weekKey]=encodeWeekly({[weekKey]:weekly[weekKey]}).mapValue.fields[weekKey];changed=true;
+          weekly[weekKey]=window.BigGuysShifts.normalizeWeek(employee,incoming);rawWeekly[weekKey]=encodeWeekly({[weekKey]:weekly[weekKey]}).mapValue.fields[weekKey];changed=true;
         }
         if(changed){
           // Preserve every unrelated employee field. Concurrent modifications
@@ -381,9 +381,14 @@
     const ref=db.doc(`${C.attendance}/${record.id}`);
     if(record.punchType==="in") {
       await db.runTransaction(async tx=>{
-        const snap=await tx.get(ref);
+        const [snap,employee]=await Promise.all([tx.get(ref),tx.get(db.doc(`${C.employees}/${record.employeeId}`))]);
         if(snap.exists)throw new Error(`already-recorded: Time In already exists for ${record.employeeId} on ${record.date}.`);
-        const data={...record,updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+        if(!employee.exists)throw new Error('Employee no longer exists.');
+        const assignment=window.BigGuysShifts.assignmentForDate(employee.data(),record.date);
+        if(!assignment.site||!assignment.shift)throw new Error('No assigned shift for this employee today.');
+        if(record.scheduledSiteId!==assignment.site||record.scheduledShiftId!==assignment.shift.id||record.scheduledStart!==assignment.shift.start||record.scheduledEnd!==assignment.shift.end)
+          throw new Error('Assigned site or duty shift changed. Scan again using the latest schedule.');
+        const data={...record,status:window.BigGuysShifts.statusForTime(record.clockIn,assignment.shift),updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
         tx.set(ref,data,{merge:false});
       });
     } else if(record.punchType==="out") {

@@ -9,23 +9,12 @@ function mondayOfWeekISO(date){
  const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),dd=String(d.getDate()).padStart(2,"0");
  return `${y}-${m}-${dd}`;
 }
-function scheduledSiteIdForEmployee(employee,date=today()){
- const day=DTR_WEEKDAYS[new Date(date+"T00:00:00").getDay()];
- // The Schedule page stores saved schedules by Monday-of-week in weeklySchedules.
- // DTR must read that same source of truth immediately, rather than the legacy
- // weeklySchedule field, otherwise a newly saved schedule can appear ignored.
- const weekKey=mondayOfWeekISO(date);
- const savedWeeks=employee?.weeklySchedules&&typeof employee.weeklySchedules==="object"?employee.weeklySchedules:{};
- const savedWeek=savedWeeks?.[weekKey]&&typeof savedWeeks[weekKey]==="object"?savedWeeks[weekKey]:null;
- // Saved weekly schedules are authoritative; blank means No Schedule.
- const value=savedWeek ? savedWeek[day] : (!Object.keys(savedWeeks).length && employee?.weeklySchedule&&typeof employee.weeklySchedule==="object" ? employee.weeklySchedule[day] : "");
- return value&&window.BIGGUYS_DTR_SITES?.[value]?value:"";
-}
-function scheduleValueForEmployee(employee,date=today()){
- const day=DTR_WEEKDAYS[new Date(date+"T00:00:00").getDay()];
- const weeks=employee?.weeklySchedules&&typeof employee.weeklySchedules==="object"?employee.weeklySchedules:{};
- const week=weeks[mondayOfWeekISO(date)];
- return week&&typeof week==="object"?week[day]:(!Object.keys(weeks).length?employee?.weeklySchedule?.[day]:"");
+function assignedDuty(employee,date=today()){return window.BigGuysShifts.assignmentForDate(employee,date);}
+function scheduledSiteIdForEmployee(employee,date=today()){return assignedDuty(employee,date).site;}
+function scheduleValueForEmployee(employee,date=today()){const duty=assignedDuty(employee,date);return duty.off?"off":duty.site;}
+function assignedShift(employee,date=today()){return assignedDuty(employee,date).shift;}
+function showRecognizedShift(employee,date=today()){
+ const el=$("employeeDutyShift");if(el)el.textContent="Assigned shift: "+window.BigGuysShifts.scheduleLabel(employee,date,findTodayAttendance(employee.id,date));
 }
 function employeeSiteId(employee,date=today()){return scheduledSiteIdForEmployee(employee,date);}
 function employeeSiteName(employee,date=today()){const id=employeeSiteId(employee,date);if(!id){const day=DTR_WEEKDAYS[new Date(date+"T00:00:00").getDay()];return `${day} — ${scheduleValueForEmployee(employee,date)==="off"?"OFF":"NO SCHEDULE"}`;}const s=window.BIGGUYS_DTR_SITES?.[id];return s?.name||"Unassigned Site";}
@@ -82,7 +71,7 @@ function openEmployeeSales(){
  if(recordBusy||salesSession||!recognizedEmployee||!lastVerifiedAt||performance.now()-lastVerifiedAt>=SALES_RECOGNITION_MS||!window.__DTR_ACCESS_UNLOCKED__)return;
  const employee=recognizedEmployee, date=today();
  const id=crypto.randomUUID?crypto.randomUUID():`sale_${Date.now()}_${Math.random().toString(36).slice(2)}`;
- salesSession={id,employeeId:String(employee.id),date,siteId:employeeSiteId(employee,date),expiresAt:performance.now()+SALES_FORM_MS};
+ salesSession={id,employeeId:String(employee.id),date,siteId:employeeSiteId(employee,date),shiftId:assignedShift(employee,date)?.id,expiresAt:performance.now()+SALES_FORM_MS};
  $("employeeSalesForm").reset();salesFeedback("");
  const unconfirmed=loadUnconfirmedSale(salesSession.employeeId,date);
  if(unconfirmed?.id&&unconfirmed.payload?.employeeId===salesSession.employeeId&&unconfirmed.payload?.date===date&&unconfirmed.payload?.siteId===salesSession.siteId){
@@ -94,7 +83,7 @@ function openEmployeeSales(){
   salesFeedback("A previous submission was not confirmed. Retry the same details to avoid a duplicate.");
  }
  $("employeeSalesIdentity").textContent=`${employee.name} • ${employee.id}`;
- $("employeeSalesDate").textContent=`${date} • ${employeeSiteName(employee,date)}`;
+ $("employeeSalesDate").textContent=`${date} • ${employeeSiteName(employee,date)} • ${assignedShift(employee,date)?.label||"No shift"}`;
  $("timeIn").disabled=true;$("timeOut").disabled=true;disableSalesAction();
  if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}
  $("employeeSalesDialog").showModal();
@@ -111,7 +100,7 @@ async function submitEmployeeSales(event){
  const amount=Number($("employeeSalesAmount").value),remittance=Number($("employeeSalesRemittance").value),expense=Number($("employeeSalesExpense").value);
  const category=$("employeeSalesCategory").value;
  if(![amount,remittance,expense].every(x=>Number.isFinite(x)&&x>=0&&x<100000000&&Math.abs(x*100-Math.round(x*100))<0.00001)||amount<=0||!["Carwash","Detailing"].includes(category)){salesFeedback("Enter valid amounts and a service category.",true);return;}
- if(!employee||!window.__DTR_ACCESS_UNLOCKED__||session.date!==today()||performance.now()>=session.expiresAt||employeeSiteId(employee)!==session.siteId){
+ if(!employee||!window.__DTR_ACCESS_UNLOCKED__||session.date!==today()||performance.now()>=session.expiresAt||employeeSiteId(employee)!==session.siteId||assignedShift(employee)?.id!==session.shiftId){
   showSalesResult("Verification expired or schedule changed. Scan again.",true);finishSalesSession("Scan again to enter sales.");return;
  }
  salesSubmitBusy=true;
@@ -256,8 +245,12 @@ async function verifyFace(detection){
  if(salesSession||salesSubmitBusy||recordBusy)return;
  if(recognizedEmployee&&String(recognizedEmployee.id)!==String(match.employee?.id||""))resetRecognition("Verifying the next employee…");
  if(match.employee&&match.distance<=.60){
+  const verifiedDuty=assignedDuty(match.employee);
   const atAssignedSite=await verifyEmployeeSite(match.employee);
   if(salesSession||salesSubmitBusy||recordBusy||!window.__DTR_ACCESS_UNLOCKED__)return;
+  const currentEmployee=(state.employees||[]).find(e=>String(e.id)===String(match.employee.id));
+  const currentDuty=assignedDuty(currentEmployee);
+  if(!currentEmployee||verifiedDuty.site!==currentDuty.site||verifiedDuty.shift?.id!==currentDuty.shift?.id){resetRecognition("Schedule changed. Scan again.");return;}
   if(!atAssignedSite){
    const assignedName=employeeSiteName(match.employee);
    const currentId=window.__DTR_CURRENT_SITE_ID__;
@@ -278,6 +271,7 @@ async function verifyFace(detection){
   saveFaceSnapshot(match.employee,detection);
   $("employeeName").textContent=match.employee.name;
   $("employeeId").textContent=match.employee.id;
+  showRecognizedShift(match.employee);
   $("recognized").classList.remove("hidden");
   if(recognitionToastTimer) clearTimeout(recognitionToastTimer);
   recognitionToastTimer=setTimeout(()=>{
@@ -357,10 +351,13 @@ async function record(type,{retainVerified=false}={}){
  const employee=recognizedEmployee;
  const verificationAt=lastVerifiedAt;
  const date=today(), nowDate=new Date(), now=timeNow(), iso=nowDate.toISOString();
+ const duty=assignedDuty(employee,date);
  recordBusy=true;
  $("timeIn").disabled=true; $("timeOut").disabled=true;disableSalesAction();
  let siteOk=false;try{siteOk=await verifyEmployeeSite(employee);}catch(err){console.warn("Location verification failed:",err);}
- if(!siteOk||!window.__DTR_ACCESS_UNLOCKED__){
+ const latest=(state.employees||[]).find(e=>String(e.id)===String(employee.id));
+ const freshDuty=assignedDuty(latest,date);
+ if(!siteOk||!window.__DTR_ACCESS_UNLOCKED__||date!==today()||!duty.shift||freshDuty.site!==duty.site||freshDuty.shift?.id!==duty.shift.id){
   recordBusy=false;
   $("result").innerHTML=`<div class="result late-result">LOCATION NOT AUTHORIZED<br><br>${employee.name} is assigned to ${employeeSiteName(employee)}.<br>Please move to the assigned site before recording attendance.</div>`;
   clearAfterAttendance("🔴 Wrong location — attendance is blocked for this employee.");
@@ -376,13 +373,15 @@ async function record(type,{retainVerified=false}={}){
     recordBusy=false;
     return;
    }
-   const diff=minutes(now)-minutes(employee.start),status=diff>0?"late":diff<0?"early":"ontime";
+   const shift=duty.shift;
+   const diff=minutes(now)-minutes(shift.start),status=window.BigGuysShifts.statusForTime(now,shift);
    const scheduledSiteId=employeeSiteId(employee,date);
    const actualSiteId=window.__DTR_CURRENT_SITE_ID__||"";
-   attendance={id:`attendance_${String(employee.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${date}`,date,employeeId:employee.id,clockIn:now,clockInAt:iso,clockOut:null,clockOutAt:null,status,scheduledStart:employee.start||"",punchType:"in",scheduledSiteId,actualSiteId};
+   attendance={id:`attendance_${String(employee.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${date}`,date,employeeId:employee.id,clockIn:now,clockInAt:iso,clockOut:null,clockOutAt:null,status,scheduledStart:shift.start,scheduledEnd:shift.end,scheduledShiftId:shift.id,punchType:"in",scheduledSiteId,actualSiteId};
    if(window.BigGuysCloud?.saveAttendance){ state=await window.BigGuysCloud.saveAttendance(attendance); cacheState(); } else { state.attendance=state.attendance||[]; state.attendance.push(attendance); save(); }
+   showRecognizedShift(employee,date);
    const statusText=status==="late"?`🔴 LATE — ${diff} minutes late`:status==="early"?`🔵 EARLY — ${Math.abs(diff)} minutes early`:"ON TIME";
-   $("result").innerHTML=`<div class="result ${status==="late"?"late-result":"success"}>✓ TIME IN RECORDED<br><br>${employee.name}<br>${now}<br><br>${statusText}</div>`;
+   $("result").innerHTML=`<div class="result ${status==="late"?"late-result":"success"}>✓ TIME IN RECORDED<br><br>${employee.name}<br>${now}<br><br>${shift.label}<br>${statusText}</div>`;
    speakAttendance("Time in recorded.");
   }else{
    if(!attendance){
@@ -433,7 +432,7 @@ $("timeIn").onclick=()=>record("in");$("timeOut").onclick=()=>record("out");asyn
  // switch the live geofence to the new assigned site and re-check GPS.
  if(salesSession){
   const current=state.employees?.find(e=>String(e.id)===salesSession.employeeId);
-  if(!current||employeeSiteId(current)!==salesSession.siteId){
+  if(!current||employeeSiteId(current)!==salesSession.siteId||assignedShift(current)?.id!==salesSession.shiftId){
    showSalesResult("Schedule changed. Scan again before entering sales.",true);
    finishSalesSession("Schedule changed — scan again.");
   }
@@ -441,7 +440,13 @@ $("timeIn").onclick=()=>record("in");$("timeOut").onclick=()=>record("out");asyn
  if(recognizedEmployee?.id){ 
   const updated=(state.employees||[]).find(e=>String(e?.id)===String(recognizedEmployee.id));
   if(updated){
+   const before=assignedDuty(recognizedEmployee),after=assignedDuty(updated);
+   if(before.site!==after.site||before.shift?.id!==after.shift?.id){
+    resetRecognition("Assigned duty changed. Scan again to use the latest schedule.");
+    return;
+   }
    recognizedEmployee=updated;
+   showRecognizedShift(updated);
    const newSite=employeeSiteId(updated);
    if(window.BIGGUYS_DTR_SET_ASSIGNED_SITE)window.BIGGUYS_DTR_SET_ASSIGNED_SITE(newSite||null);
    if(newSite){

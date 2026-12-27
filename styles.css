@@ -326,3 +326,13 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .face-approval-shortcut strong{color:#ffd37d}
 @media(max-width:650px){.face-approval-row{grid-template-columns:minmax(0,1fr) auto;gap:9px}.face-approval-actions{grid-column:1/-1}.face-approval-actions button{flex:1}.face-approval-state{justify-self:end}.face-approvals-card .card-heading{align-items:flex-start}}
 @media print{.face-approvals-card,.face-approval-shortcut{display:none!important}}
+
+/* Separate duty shift rosters; maintain existing mobile horizontal scrolling. */
+.shift-roster-group{display:grid;gap:12px;min-width:0;padding:12px;border:1px solid #25465f;border-radius:14px;background:#071522}
+.shift-roster-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-radius:10px;background:linear-gradient(115deg,#123a5c,#0b2237);border:1px solid #315b7d}
+.shift-roster-heading small{color:#8bc8f4;font-size:10px;font-weight:800;letter-spacing:.7px}
+.shift-roster-heading h3{color:#f2f8ff;font-size:18px;margin:3px 0 0}
+.shift-roster-heading>span{color:#a2bdd3;font-size:11px;text-align:right}
+.shift-roster-group .site-roster-card{min-width:0}
+.employee-duty-shift{color:#91c8ef;font-weight:700}
+@media(max-width:700px){.shift-roster-group{padding:7px;gap:8px}.shift-roster-heading{padding:10px}.shift-roster-heading h3{font-size:15px}.shift-roster-heading>span{font-size:10px}}

@@ -20,7 +20,7 @@ function mock(){
  const auth={currentUser:{isAnonymous:false,getIdToken:async()=>'mock-token'},authStateReady:async()=>{}};
  const firestore=Object.assign(()=>db,{FieldValue:{delete:()=>DELETE,serverTimestamp:()=>123}});
  const firebase={apps:[{}],firestore,auth:()=>auth};
- const window={firebase,BIGGUYS_FIREBASE_CONFIG:{apiKey:'mock',authDomain:'mock',projectId:'mock',appId:'mock'}};
+ const window={firebase,BigGuysShifts:require('../shift-policy.js'),BIGGUYS_FIREBASE_CONFIG:{apiKey:'mock',authDomain:'mock',projectId:'mock',appId:'mock'}};
  const encode=v=>v===null?{nullValue:null}:typeof v==='object'?{mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,x])=>[k,encode(x)]))}}:typeof v==='boolean'?{booleanValue:v}:{stringValue:String(v)};
  const decode=v=>v.mapValue?Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decode(x)])):Object.values(v)[0];
  const response=(status,payload)=>({status,ok:status>=200&&status<300,json:async()=>payload});
@@ -45,9 +45,12 @@ function mock(){
 }
 function keys(records){return [...new Set(Object.values(records).flatMap(e=>Object.keys(e.weeklySchedules)))].sort();}
 test('new save prunes all older weeks atomically, retains four and other fields',async()=>{
- const m=mock();const next='2026-12-28';const result=await m.cloud.saveScheduleWeek(next,{a:{Monday:'site3'},b:{Monday:'off'}});
+ const m=mock();const next='2026-12-28';const result=await m.cloud.saveScheduleWeek(next,{a:{Monday:'site3',MondayShift:'09:00',Tuesday:'site2',TuesdayShift:'08:00'},b:{Monday:'off'}});
  assert.deepEqual(keys(m.records),['2026-12-07','2026-12-14','2026-12-21',next]);
  assert.equal(m.records.a.weeklySchedules[next].Monday,'site3');
+ assert.equal(m.records.a.weeklySchedules[next].MondayShift,'09:00');
+ assert.equal(m.records.a.weeklySchedules[next].TuesdayShift,'08:00');
+ assert.equal(m.records.b.weeklySchedules[next].MondayShift,undefined);
  assert.equal(m.records.b.weeklySchedules[next].Monday,'off');
  assert.equal(m.records.a.name,'A');assert.equal(m.records.b.faceEnrolled,true);assert.equal(m.attendance.clockIn,'07:00');
  assert.equal(result.employees.length,2);assert.equal(m.reads(),1);

@@ -28,8 +28,7 @@
   function currentDate(){return document.getElementById('scheduleWeekOf')?.value||'';}
   function selects(){return [...document.querySelectorAll('#scheduleRoster select.site-roster-select[data-roster-site][data-roster-day]')];}
   function slotKey(sel){
-    const same=[...document.querySelectorAll(`#scheduleRoster select.site-roster-select[data-roster-site="${sel.dataset.rosterSite}"][data-roster-day="${sel.dataset.rosterDay}"]`)];
-    return `${sel.dataset.rosterSite}|${sel.dataset.rosterDay}|${Math.max(0,same.indexOf(sel))}`;
+    return `${sel.dataset.rosterSite}|${sel.dataset.rosterShift||'off'}|${sel.dataset.rosterDay}|${sel.dataset.rosterRow}`;
   }
   function saveSnapshot(){
     if(applying||!createMode())return;
@@ -49,7 +48,9 @@
     applying=true;
     try{
       list.forEach(sel=>{
-        const wanted=String(snap.slots?.[slotKey(sel)]??'');
+        const key=slotKey(sel);
+        if(!Object.prototype.hasOwnProperty.call(snap.slots||{},key))return;
+        const wanted=String(snap.slots[key]??'');
         if(String(sel.value||'')===wanted)return;
         if(wanted && ![...sel.options].some(o=>String(o.value)===wanted))return;
         if(force || !sel.value || wanted)sel.value=wanted;

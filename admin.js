@@ -98,17 +98,18 @@ function scheduleForEmployee(e,dateOrWeek=today(),useLegacy=true){
  WEEKDAYS.forEach(day=>{
    const value=existing?.[day];
    out[day]=SCHEDULE_SITE_OPTIONS.includes(value)?value:"";
+   if(DTR_SITES[out[day]])out[day+"Shift"]=window.BigGuysShifts.shiftForDay(e,weekKey,day,useLegacy).id;
  });
  return out;
 }
 function scheduledSiteId(e,date=today()){
- if(!e)return ""; const day=WEEKDAYS[new Date(date+"T00:00:00").getDay()];
- const value=scheduleForEmployee(e,date,false)[day]; return value==="off"?"":(DTR_SITES[value]?value:"");
+ return window.BigGuysShifts.assignmentForDate(e,date).site;
 }
 function scheduledSiteName(e,date=today()){return siteLabel(scheduledSiteId(e,date));}
 
 function employeeOffDays(e){return Array.isArray(e?.offDays)?e.offDays:[];}
-function isEmployeeOff(e,date){if(!e||!date)return false;const day=WEEKDAYS[new Date(date+"T00:00:00").getDay()];const value=scheduleForEmployee(e,date,false)[day];return value==="off";}
+function isEmployeeOff(e,date){return window.BigGuysShifts.assignmentForDate(e,date).off;}
+function employeeShiftLabel(e,date,record){return window.BigGuysShifts.scheduleLabel(e,date,record);}
 function isBeforeHire(e,date){return !!(e?.hireDate&&date<e.hireDate);}
 function previousDate(date){const d=new Date(date+"T00:00:00");d.setDate(d.getDate()-1);return d.toISOString().slice(0,10);}
 function previousDayPenaltyApplies(emp,date){
@@ -128,7 +129,7 @@ async function ensureAutomaticAbsences(){
    if(isBeforeHire(e,yesterday)||!scheduledSiteId(e,yesterday)||isEmployeeOff(e,yesterday))continue;
    const existing=state.attendance.find(x=>String(x.employeeId)===String(e.id)&&x.date===yesterday);
    if(existing)continue;
-   pending.push({id:`attendance_${String(e.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${yesterday}`,employeeId:e.id,date:yesterday,status:"absent",punchType:"automatic",markedAbsentAt:new Date().toISOString(),autoAbsent:true,scheduledSiteId:scheduledSiteId(e,yesterday)});
+   pending.push({id:`attendance_${String(e.id).replace(/[^a-zA-Z0-9_-]/g,"_")}_${yesterday}`,employeeId:e.id,date:yesterday,status:"absent",punchType:"automatic",markedAbsentAt:new Date().toISOString(),autoAbsent:true,scheduledSiteId:scheduledSiteId(e,yesterday),scheduledShiftId:window.BigGuysShifts.assignmentForDate(e,yesterday).shift.id,scheduledStart:window.BigGuysShifts.assignmentForDate(e,yesterday).shift.start,scheduledEnd:window.BigGuysShifts.assignmentForDate(e,yesterday).shift.end});
  }
  if(!pending.length)return;
  try{
@@ -242,7 +243,7 @@ function refreshRightPanel(){
  }
  const a=records[0],e=capturedEmployee|| (a?state.employees.find(x=>x.id===a.employeeId):state.employees[0]);
  const title=$("rightStatusTitle"),text=$("rightStatusText"),notice=$("rightNoticeTitle"),noticeText=$("rightNoticeText");
- if(e){const attendance=a&&a.employeeId===e.id?a:attendanceForEmployeeDate(e.id,d);$("rightEmployeeId").textContent=e.id;$("rightEmployeeType").textContent=e.type==="full"?"Full Time":e.type==="semi"?"Semi Full Time":"Part Time";$("rightSchedule").textContent=e.start;$("rightClockIn").textContent=attendance?.clockIn||"—";const st=attendance?.status||"AWOL";title.textContent=attendance?"Attendance Recorded":"Ready for Attendance";text.textContent=attendance?`${e.name} is marked ${st.toUpperCase()}.`:`Latest employee: ${e.name}.`;notice.textContent=attendance?.clockOut?"Clock-out Recorded":attendance?"Clock In Successful!":"Attendance Status";noticeText.textContent=attendance?.clockOut?"Clock-out recorded successfully.":attendance?`${st==="early"?"Early arrival recorded.":st==="late"?"Late arrival recorded.":"You are on time."}`:"No attendance action recorded yet.";}else{$("rightEmployeeId").textContent="—";$('rightEmployeeType').textContent="—";$('rightSchedule').textContent="—";$('rightClockIn').textContent="—";title.textContent="Ready for Attendance";text.textContent="Add an employee to begin tracking attendance.";notice.textContent="Attendance Status";noticeText.textContent="No employee records yet.";}
+ if(e){const attendance=a&&a.employeeId===e.id?a:attendanceForEmployeeDate(e.id,d);$("rightEmployeeId").textContent=e.id;$("rightEmployeeType").textContent=e.type==="full"?"Full Time":e.type==="semi"?"Semi Full Time":"Part Time";$("rightSchedule").textContent=employeeShiftLabel(e,d,attendance);$("rightClockIn").textContent=attendance?.clockIn||"—";const st=attendance?.status||"AWOL";title.textContent=attendance?"Attendance Recorded":"Ready for Attendance";text.textContent=attendance?`${e.name} is marked ${st.toUpperCase()}.`:`Latest employee: ${e.name}.`;notice.textContent=attendance?.clockOut?"Clock-out Recorded":attendance?"Clock In Successful!":"Attendance Status";noticeText.textContent=attendance?.clockOut?"Clock-out recorded successfully.":attendance?`${st==="early"?"Early arrival recorded.":st==="late"?"Late arrival recorded.":"You are on time."}`:"No attendance action recorded yet.";}else{$("rightEmployeeId").textContent="—";$('rightEmployeeType').textContent="—";$('rightSchedule').textContent="—";$('rightClockIn').textContent="—";title.textContent="Ready for Attendance";text.textContent="Add an employee to begin tracking attendance.";notice.textContent="Attendance Status";noticeText.textContent="No employee records yet.";}
 }
 
 function wrapTableScroll(id){
@@ -302,9 +303,9 @@ function renderAttendanceAdmin(date){
      if(target<today()&&!isBeforeHire(e,target)&&!off&&((a?.autoAbsent&&!a.scheduledSiteId&&!scheduledSiteId(e,target))||(!a&&scheduledSiteId(e,target))))
        action+=` <button type="button" class="small-action confirm-absence" data-id="${e.id}" data-date="${target}">CONFIRM ABSENCE</button>`;
    }
-   return [e.id,e.name,a?.scheduledStart||e.start,a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
+   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  });
- $("attendanceTable").innerHTML=table(rows,["ID","Employee","Scheduled","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"]);
+ $("attendanceTable").innerHTML=table(rows,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"]);
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
  $("attendanceTable").querySelectorAll("tbody tr").forEach((row,index)=>{
@@ -342,29 +343,39 @@ function openAdminTimeEditor(employee,record){
  const saveButton=form.querySelector('button[type="submit"]');
  const error=form.querySelector('[role="alert"]');
  const original=record?record.clockIn:employee.start;
- form.querySelector("h2").textContent=record?"Edit Time In":"Edit Regular Start Time";
- form.querySelector(".muted").textContent=record?`${employee.name} · ${record.date}`:employee.name;
+ let shiftSelect=null;
+ if(!record){
+   shiftSelect=document.createElement("select");
+   shiftSelect.required=true;
+   shiftSelect.innerHTML=Object.values(window.BigGuysShifts.shifts).map(shift=>`<option value="${shift.id}">${shift.label}</option>`).join("");
+   shiftSelect.value=window.BigGuysShifts.defaultShift(employee).id;
+   input.replaceWith(shiftSelect);
+   shiftSelect.parentNode.firstChild.textContent="Default duty shift";
+ }
+ form.querySelector("h2").textContent=record?"Edit Time In":"Edit Default Duty Shift";
+ form.querySelector(".muted").textContent=record?`${employee.name} · ${record.date}`:`${employee.name} · Saved daily shifts take priority over this default.`;
  input.value=String(original||"").slice(0,5);
  cancel.onclick=()=>dialog.close();
  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
  dialog.addEventListener("cancel",event=>{if(saveButton.disabled)event.preventDefault();});
  form.onsubmit=async event=>{
    event.preventDefault();
-   if(input.value===String(original||"").slice(0,5)){dialog.close();return;}
+   const nextValue=record?input.value:shiftSelect.value;
+   if(nextValue===String(original||"").slice(0,5)&& (record||employee.shiftId===nextValue)){dialog.close();return;}
    const note=reason.value.trim();
    if(record&&!note){error.textContent="Enter a reason for changing the Time In.";reason.focus();return;}
-   saveButton.disabled=cancel.disabled=input.disabled=reason.disabled=true;
+   saveButton.disabled=cancel.disabled=input.disabled=reason.disabled=true;if(shiftSelect)shiftSelect.disabled=true;
    error.textContent="";
    try{
      state=record
        ?await cloud.correctClockIn(employee.id,record,input.value,note)
-       :await cloud.updateRegularStart(employee.id,original,input.value);
+       :await cloud.updateRegularStart(employee.id,original,nextValue);
      cacheState();
      refresh();
      dialog.close();
    }catch(err){
      error.textContent=err?.message||"Unable to save the time. Please try again.";
-     saveButton.disabled=cancel.disabled=input.disabled=false;
+     saveButton.disabled=cancel.disabled=input.disabled=false;if(shiftSelect)shiftSelect.disabled=false;
      reason.disabled=!record;
    }
  };
@@ -428,13 +439,19 @@ function rosterEmployees(){
 function employeeOptions(selected=""){
  return '<option value=""></option>'+rosterEmployees().map(e=>`<option value="${String(e.id).replace(/"/g,"&quot;")}" ${String(e.id)===String(selected)?"selected":""}>${String(e.name||e.id).replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch]))}</option>`).join("");
 }
+function rosterSlotKey(sel){return `${sel.dataset.rosterSite}|${sel.dataset.rosterShift||"off"}|${sel.dataset.rosterDay}|${sel.dataset.rosterRow}`;}
+function setRosterAssignment(out,id,day,site,shift){
+ if(!id)return;
+ if(!out[id])out[id]={};
+ out[id][day]=site;
+ if(site==="off")delete out[id][day+"Shift"];
+ else out[id][day+"Shift"]=shift;
+}
 function scheduleRosterAssignments(){
  const out={};
  document.querySelectorAll('#scheduleRoster [data-roster-site][data-roster-day]').forEach(sel=>{
    const id=sel.value,site=sel.dataset.rosterSite,day=sel.dataset.rosterDay;
-   if(!id)return;
-   if(!out[id])out[id]={};
-   out[id][day]=site;
+   setRosterAssignment(out,id,day,site,sel.dataset.rosterShift);
  });
  return out;
 }
@@ -552,8 +569,8 @@ function captureCurrentScheduleDraft(weekOf){
    const day=sel.dataset.rosterDay;
    const site=sel.dataset.rosterSite;
    if(!day||!site)return;
-   slots[`${site}|${day}|${sel.dataset.rosterRow}`]=id;
-   if(id){if(!draft[id])draft[id]={};draft[id][day]=site;}
+   slots[rosterSlotKey(sel)]=id;
+   setRosterAssignment(draft,id,day,site,sel.dataset.rosterShift);
  });
  state.scheduleDrafts=state.scheduleDrafts||{};
  draft.__slots=slots;
@@ -619,7 +636,7 @@ function buildPreviousScheduleDraft(source){
  for(const employee of rosterEmployees()){
    const schedule=scheduleForEmployee(employee,source,false);
    const days={};
-   for(const day of WEEKDAYS){if(schedule[day])days[day]=schedule[day];}
+   for(const day of WEEKDAYS){if(schedule[day]){days[day]=schedule[day];if(schedule[day+"Shift"])days[day+"Shift"]=schedule[day+"Shift"];}}
    if(Object.keys(days).length)draft[String(employee.id)]=days;
  }
  return draft;
@@ -636,7 +653,7 @@ function renderSchedulePreviewSource(){
  modal.dataset.source=source;
  $("schedulePreviewApply").disabled=false;
  const draft=buildPreviousScheduleDraft(source);
- const assignments=Object.values(draft).flatMap(days=>Object.values(days));
+ const assignments=Object.values(draft).flatMap(days=>WEEKDAYS.map(day=>days[day]).filter(Boolean));
  $("schedulePreviewStats").textContent=Object.keys(draft).length+" employees • "+assignments.filter(site=>site!=="off").length+" site assignments • "+assignments.filter(site=>site==="off").length+" days off";
 }
 function reusePreviousSchedule(){
@@ -922,24 +939,10 @@ async function saveRosterSchedule(){
    });
    if(duplicateDays.length){ alert(`A person can only be scheduled once per day. Please fix: ${[...new Set(duplicateDays)].join(", ")}.`); return; }
 
-   const selectedByDay={};
-   WEEKDAYS.forEach(day=>{
-     selectedByDay[day]={};
-     document.querySelectorAll(`#scheduleRoster select[data-roster-day="${day}"]`).forEach(sel=>{
-       if(sel.value) selectedByDay[day][String(sel.value)]=sel.dataset.rosterSite;
-     });
-   });
-   const employees=state.employees.map(e=>{
-     const weeklySchedules=e?.weeklySchedules&&typeof e.weeklySchedules==="object"?{...e.weeklySchedules}:{};
-     // A new week starts completely blank. Only an explicitly selected Day Off is saved as "off".
-     const next={Monday:"",Tuesday:"",Wednesday:"",Thursday:"",Friday:"",Saturday:"",Sunday:""};
-     WEEKDAYS.forEach(day=>{next[day]=selectedByDay[day][String(e.id)]||"";});
-     weeklySchedules[weekOf]=next;
-     return {...e,weeklySchedules};
-   });
+   const assignments=scheduleRosterAssignments();
    if(window.BigGuysCloud?.saveScheduleWeek){
      const scheduleMap={};
-     employees.forEach(employee=>{scheduleMap[String(employee.id)]=employee.weeklySchedules?.[weekOf]||{};});
+     state.employees.forEach(employee=>{scheduleMap[String(employee.id)]=window.BigGuysShifts.normalizeWeek(employee,assignments[String(employee.id)]||{});});
      const fresh=await window.BigGuysCloud.saveScheduleWeek(weekOf,scheduleMap);
      if(!Array.isArray(fresh?.employees))throw new Error("Firebase schedule save was not confirmed.");
      state.employees=fresh.employees;
@@ -967,7 +970,7 @@ async function saveRosterSchedule(){
     rosterEditContext=`${scheduleMode}|${week}|${scheduleEditingWeek}`;
     rosterEditSlots={};
     document.querySelectorAll('#scheduleRoster [data-roster-site][data-roster-day]').forEach(input=>{
-      rosterEditSlots[`${input.dataset.rosterSite}|${input.dataset.rosterDay}|${input.dataset.rosterRow}`]=input.value;
+      rosterEditSlots[rosterSlotKey(input)]=input.value;
     });
     $("dashboard").classList.add("hidden");
     $("adminLogin").classList.remove("hidden");
@@ -999,44 +1002,43 @@ function renderScheduleRoster(){
  const showRoster=scheduleMode!=="scheduled"||viewingSavedWeek;
  const context=`${scheduleMode}|${weekOf}|${scheduleEditingWeek}`;
  const slots=rosterEditContext===context?rosterEditSlots:(scheduleMode==="create"?scheduleDraftForWeek(weekOf)?.__slots:null);
- const employeeAt=(siteId,day,rowIndex)=>{
-   const slot=`${siteId}|${day}|${rowIndex}`;
-   if(slots && Object.prototype.hasOwnProperty.call(slots,slot))return slots[slot];
-   if(scheduleMode==="create") {
-     if(!draft) return "";
-     const matches=rosterEmployees().filter(e=>draft[String(e.id)]?.[day]===siteId);
-     return matches[rowIndex]?.id||"";
+ const employeeList=rosterEmployees();
+ const assignment=(e,day)=>{
+   if(scheduleMode==="create"){
+     const days=draft?.[String(e.id)]||{};
+     return {site:days[day]||"",shift:days[day+"Shift"]||window.BigGuysShifts.defaultShift(e).id};
    }
-   if(draft){
-     const matches=rosterEmployees().filter(e=>draft[String(e.id)]?.[day]===siteId);
-     return matches[rowIndex]?.id||"";
-   }
-   if(scheduleBlankDraft)return "";
-   const matches=rosterEmployees().filter(e=>{
-     const hasWeeklySchedules=e?.weeklySchedules&&typeof e.weeklySchedules==="object"&&Object.keys(e.weeklySchedules).length>0;
-     const useLegacy=!hasWeeklySchedules;
-     const schedule=scheduleForEmployee(e,weekOf,useLegacy);
-     return siteId==="off"?schedule[day]==="off":schedule[day]===siteId;
-   });
+   if(scheduleBlankDraft)return {site:"",shift:""};
+   const schedule=scheduleForEmployee(e,weekOf,true);
+   return {site:schedule[day]||"",shift:schedule[day+"Shift"]||window.BigGuysShifts.defaultShift(e).id};
+ };
+ const employeeAt=(siteId,shiftId,day,rowIndex)=>{
+   const slot=`${siteId}|${shiftId}|${day}|${rowIndex}`;
+   if(slots&&Object.prototype.hasOwnProperty.call(slots,slot))return slots[slot];
+   const matches=employeeList.filter(e=>{const a=assignment(e,day);return a.site===siteId&&(siteId==="off"||a.shift===shiftId);});
    return matches[rowIndex]?.id||"";
  };
- const buildRows=(siteId,maxRows)=>{
-   return Array.from({length:maxRows},(_,rowIndex)=>{
+ const buildRows=(siteId,shiftId,maxRows)=>{
+   // Expand old/saved rosters if they contain more employees than the usual
+   // slot capacity so no assigned person disappears on upgrade.
+   const count=Math.max(maxRows,...days.map(day=>employeeList.filter(e=>{const a=assignment(e,day);return a.site===siteId&&(siteId==="off"||a.shift===shiftId);}).length),
+     ...Object.keys(slots||{}).filter(key=>key.startsWith(siteId+"|"+shiftId+"|")).map(key=>Number(key.split("|").pop())+1).filter(Number.isFinite));
+   return Array.from({length:count},(_,rowIndex)=>{
      const cells=days.map(day=>{
-       const selected=employeeAt(siteId,day,rowIndex);
-       return `<div class="site-roster-cell ${selected?"has-name":"empty"}"><select class="site-roster-select" data-roster-site="${siteId}" data-roster-day="${day}" data-roster-row="${rowIndex}" aria-label="${escapeHtml(siteId)} ${escapeHtml(day)} employee">${employeeOptions(selected)}</select></div>`;
+       const selected=employeeAt(siteId,shiftId,day,rowIndex);
+       return `<div class="site-roster-cell ${selected?"has-name":"empty"}"><select class="site-roster-select" data-roster-site="${siteId}" data-roster-shift="${shiftId}" data-roster-day="${day}" data-roster-row="${rowIndex}" aria-label="${escapeHtml(siteId)} ${escapeHtml(shiftId==="off"?"Day Off":window.BigGuysShifts.shifts[shiftId].label)} ${escapeHtml(day)} employee">${employeeOptions(selected)}</select></div>`;
      }).join("");
      return `<div class="site-roster-row"><div class="site-roster-num">${rowIndex+1}</div>${cells}</div>`;
    }).join("");
  };
- const makeCard=(siteId,title,subtitle,badge,maxRows)=>{
+ const makeCard=(siteId,shiftId,title,subtitle,badge,maxRows)=>{
    const mapUrl=siteId==="site1"?"https://www.google.com/maps/@14.118861,122.950854,16z":siteId==="site3"?"https://www.google.com/maps/search/?api=1&query=14.091396%2C122.946775":"";
    const safeSubtitle=mapUrl?`${subtitle} <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;color:#78b7ff;font-weight:700;text-decoration:none">VIEW ${siteId==="site3"?"SITE 3 LOCATION":"SITE 1 MAP"} ↗</a>`:subtitle;
    return `<div class="site-roster-card ${siteId==="off"?"dayoff-roster-card":""}">
    <div class="site-roster-title"><div><strong>${title}</strong><small>${safeSubtitle}</small></div><span class="site-roster-badge">${badge}</span></div>
    <div class="site-roster-scroll"><div class="site-roster-grid">
      <div class="site-roster-header"><div class="site-roster-corner">#</div>${days.map((d,i)=>`<div class="site-roster-day ${dayColors[d]}">${d.toUpperCase()}<small>${prettyScheduleDate(addDaysISO(weekOf,i))}</small></div>`).join("")}</div>
-     ${buildRows(siteId,maxRows)}
+     ${buildRows(siteId,shiftId,maxRows)}
    </div></div>
  </div>`;
  };
@@ -1046,10 +1048,13 @@ function renderScheduleRoster(){
    if(summary)summary.innerHTML=`<strong>Schedule week:</strong><span>${prettyScheduleDate(weekOf)} – ${prettyScheduleDate(addDaysISO(weekOf,6))}</span>`;
    return;
  }
- const markup=siteOrder.map(siteId=>{
-   const site=DTR_SITES[siteId];
-   return makeCard(siteId,site?site.name:"Day Off",site?`${site.lat}, ${site.lng}`:"Employees not scheduled / OFF",site?"WEEKLY ROSTER":"OFF",rowLimits[siteId]);
- }).join("");
+ const markup=Object.values(window.BigGuysShifts.shifts).map((shift,i)=>{
+   const cards=siteOrder.filter(id=>id!=="off").map(siteId=>{
+     const site=DTR_SITES[siteId];
+     return makeCard(siteId,shift.id,site.name,`${site.lat}, ${site.lng}`,shift.label,rowLimits[siteId]);
+   }).join("");
+   return `<section class="shift-roster-group" aria-label="Shift ${i+1}"><div class="shift-roster-heading"><div><small>SHIFT ${i+1}</small><h3>${shift.label}</h3></div><span>Weekly site assignments</span></div>${cards}</section>`;
+ }).join("")+makeCard("off","off","Day Off","Employees not scheduled / OFF","OFF",rowLimits.off);
  if(root.dataset.rosterContext===context && root.dataset.rosterMarkup===markup && root.querySelector('.site-roster-select'))return;
  root.dataset.rosterContext=context;
  root.dataset.rosterMarkup=markup;
@@ -1059,7 +1064,7 @@ function renderScheduleRoster(){
    sel.closest('.site-roster-cell')?.classList.toggle('has-name',!!sel.value);
    sel.closest('.site-roster-cell')?.classList.toggle('empty',!sel.value);
    rosterEditContext=context;rosterEditSlots={};
-   root.querySelectorAll('.site-roster-select').forEach(input=>{rosterEditSlots[`${input.dataset.rosterSite}|${input.dataset.rosterDay}|${input.dataset.rosterRow}`]=input.value;});
+   root.querySelectorAll('.site-roster-select').forEach(input=>{rosterEditSlots[rosterSlotKey(input)]=input.value;});
    if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
  }));
  normalizeRosterDuplicates();
@@ -1124,10 +1129,10 @@ function refresh(){
  if($("carsWashed"))$("carsWashed").textContent=ds.filter(x=>String(x.category||"").toLowerCase()==="carwash"||(!x.category&&/carwash|wash/i.test(x.note||""))).length;
  if($("employeeTotal"))$("employeeTotal").textContent=state.employees.length;
  if($("payrollTotal"))$("payrollTotal").textContent=money(state.employees.reduce((t,e)=>t+pay(e,d),0));
- const attendanceRows=state.employees.map((e,i)=>{const a=attendanceForEmployeeDate(e.id,d);const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,e.type,e.start,a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
- $("overviewAttendance").innerHTML=table(attendanceRows,["#","Employee","Type","Schedule","Clock In","Status","Sales","Commission","Daily Pay"]);
+ const attendanceRows=state.employees.map((e,i)=>{const a=attendanceForEmployeeDate(e.id,d);const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,e.type,employeeShiftLabel(e,d,a),a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
+ $("overviewAttendance").innerHTML=table(attendanceRows,["#","Employee","Type","Shift","Clock In","Status","Sales","Commission","Daily Pay"]);
  renderAttendanceAdmin(attendanceDateValue());
- $("employeeTable").innerHTML=table(state.employees.map(e=>[e.id,e.name,e.type,e.start,scheduledSiteName(e,d),money(baseRate(e.type)),state.faces[e.id]?"Enrolled":"Not enrolled",`<button type="button" class="edit-regular-start">EDIT START TIME</button> <button class="history-employee" data-id="${e.id}">HISTORY</button> <button class="face-employee" data-id="${e.id}">FACE</button> <button class="delete-employee" data-id="${e.id}">DELETE</button>`]),["ID","Name","Type","Start","Today's Site","Base/Day","Face","Action"]);
+ $("employeeTable").innerHTML=table(state.employees.map(e=>[e.id,e.name,e.type,window.BigGuysShifts.defaultShift(e).label,employeeShiftLabel(e,d,attendanceForEmployeeDate(e.id,d)),scheduledSiteName(e,d),money(baseRate(e.type)),state.faces[e.id]?"Enrolled":"Not enrolled",`<button type="button" class="edit-regular-start">EDIT SHIFT</button> <button class="history-employee" data-id="${e.id}">HISTORY</button> <button class="face-employee" data-id="${e.id}">FACE</button> <button class="delete-employee" data-id="${e.id}">DELETE</button>`]),["ID","Name","Type","Default shift","Today's shift","Today's Site","Base/Day","Face","Action"]);
  $("employeeTable").querySelectorAll(".edit-regular-start").forEach((button,index)=>{
    const employee=state.employees[index];
    button.onclick=()=>openAdminTimeEditor(employee);
@@ -1323,7 +1328,7 @@ $("employeeForm").onsubmit=async e=>{
    },'admin');
    const hireDate=$("empHireDate").value||today();
    const id=window.BigGuysCloud?.reserveEmployeeId ? await window.BigGuysCloud.reserveEmployeeId(hireDate) : nextEmployeeId(hireDate);
-   const employee={id,firstName:first,lastName:last,name:`${first} ${last}`.trim(),type:$("empType").value,start:$("empStart").value,hireDate,siteId:"",weeklySchedules:{},weeklySchedule:{Monday:"",Tuesday:"",Wednesday:"",Thursday:"",Friday:"",Saturday:"",Sunday:""},offDays:[]};
+   const employee={id,firstName:first,lastName:last,name:`${first} ${last}`.trim(),type:$("empType").value,start:$("empStart").value,shiftId:$("empStart").value,hireDate,siteId:"",weeklySchedules:{},weeklySchedule:{Monday:"",Tuesday:"",Wednesday:"",Thursday:"",Friday:"",Saturday:"",Sunday:""},offDays:[]};
    state.employees.push(employee);
    cacheState();
    if(window.BigGuysCloud?.saveEmployee){
@@ -1559,12 +1564,12 @@ function renderPayroll(){
    const sales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===date).reduce((t,x)=>t+Number(x.amount||0),0);
    const rate=effectiveCommissionRate(e,date,a.status), commission=commissionFor(e,date), dailyPay=pay(e,date);
    running[e.id]=(running[e.id]||0)+dailyPay;
-   daily.push([date,e.name,statusBadge(a.status),money(sales),`${Math.round(rate*100)}%`,money(dailyPay),money(running[e.id])]);
+   daily.push([date,e.name,employeeShiftLabel(e,date,a),statusBadge(a.status),money(sales),`${Math.round(rate*100)}%`,money(dailyPay),money(running[e.id])]);
  }));
  daily.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
  const dailyHost=$("payrollDailyTable");
  if(dailyHost){
-   const nextMarkup=daily.length?table(daily,["Date","Employee","Status","Sales","Commission %","Daily Pay","Accumulated"]):'<p class="muted">No actual work / attendance records for this month.</p>';
+   const nextMarkup=daily.length?table(daily,["Date","Employee","Shift","Status","Sales","Commission %","Daily Pay","Accumulated"]):'<p class="muted">No actual work / attendance records for this month.</p>';
    const sameMonth=dailyHost.dataset.month===month;
    const top=sameMonth?dailyHost.scrollTop:0,left=sameMonth?dailyHost.scrollLeft:0;
    if(dailyHost.innerHTML!==nextMarkup)dailyHost.innerHTML=nextMarkup;
@@ -1699,15 +1704,15 @@ function renderEmployeeDtr(id){
  const history=recentMonthRows.length?recentMonthRows.map(a=>{
    const sales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===a.date).reduce((t,x)=>t+Number(x.amount||0),0);
    const r=effectiveCommissionRate(e,a.date,a.status||"awol");
-   const scheduled=scheduledSiteName(e,a.date);
+   const scheduled=siteLabel(a.scheduledSiteId||scheduledSiteId(e,a.date));
    const actual=siteLabel(a.actualSiteId||a.siteId||"");
-   return [dateLabel(a.date),scheduled,actual,a.clockIn||"—",a.clockOut||"—",money(sales),`${Math.round(r*100)}%`,money(isWorkedAttendance(a)?sales*r:0),statusBadge(a.status||"awol")];
+   return [dateLabel(a.date),scheduled,actual,employeeShiftLabel(e,a.date,a),a.clockIn||"—",a.clockOut||"—",money(sales),`${Math.round(r*100)}%`,money(isWorkedAttendance(a)?sales*r:0),statusBadge(a.status||"awol")];
  }):[];
  box.className="employee-dtr-profile";
- box.innerHTML=`<div class="dtr-employee-header"><div class="dtr-avatar">${(e.name||"?").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div class="dtr-employee-main"><span class="section-kicker">EMPLOYEE DTR PROFILE</span><h3>${e.name}</h3><p>${e.id} · ${type} · Today's Site: ${scheduledSiteName(e,today())} · Start ${e.start||"—"}</p></div><button type="button" class="dtr-print" onclick="window.print()">PRINT DTR</button></div>
+ box.innerHTML=`<div class="dtr-employee-header"><div class="dtr-avatar">${(e.name||"?").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div class="dtr-employee-main"><span class="section-kicker">EMPLOYEE DTR PROFILE</span><h3>${e.name}</h3><p>${e.id} · ${type} · Today's Site: ${scheduledSiteName(e,today())} · Shift: ${employeeShiftLabel(e,today(),todayRecord)}</p></div><button type="button" class="dtr-print" onclick="window.print()">PRINT DTR</button></div>
  <div class="dtr-kpi-grid"><div class="dtr-kpi"><span>TIME IN TODAY</span><b>${todayRecord?.clockIn||"—"}</b><small>${todayRecord?statusBadge(todayRecord.status||"awol"):"No record yet"}</small></div><div class="dtr-kpi"><span>TIME OUT TODAY</span><b>${todayRecord?.clockOut||"—"}</b><small>${todayRecord?.clockOut?dtrHours(todayRecord):"Pending"}</small></div><div class="dtr-kpi"><span>TODAY'S SALES</span><b>${money(todaySales)}</b><small>Commission ${Math.round(rate*100)}%</small></div><div class="dtr-kpi"><span>TOTAL SALES</span><b>${money(totalSales)}</b><small>${rows.length} attendance record${rows.length===1?"":"s"}</small></div><div class="dtr-kpi"><span>TOTAL HOURS</span><b>${(totalMinutes/60).toFixed(2)}</b><small>Completed shifts</small></div><div class="dtr-kpi"><span>TOTAL SALARY</span><b>${money(totalSalary)}</b><small>Higher of minimum pay or commission</small></div><div class="dtr-kpi"><span>TODAY COMMISSION</span><b>${money(commission)}</b><small>${Math.round(rate*100)}% of today's sales</small></div></div>
  <div class="dtr-recent-month"><span class="section-kicker">RECENT MONTH</span><strong>${recentLabel}</strong><span class="muted">Showing the latest month with DTR records for this employee.</span></div>
- <div class="dtr-table-wrap">${history.length?table(history,["DATE","SCHEDULED SITE","ACTUAL SITE","TIME IN","TIME OUT","SALES","COMMISSION %","COMMISSION","STATUS"]):'<p class="muted dtr-no-records">No DTR history for this employee yet.</p>'}</div>`;
+ <div class="dtr-table-wrap">${history.length?table(history,["DATE","SCHEDULED SITE","ACTUAL SITE","SHIFT","TIME IN","TIME OUT","SALES","COMMISSION %","COMMISSION","STATUS"]):'<p class="muted dtr-no-records">No DTR history for this employee yet.</p>'}</div>`;
 }
 function refreshDtrSelector(){
  const select=$("dtrEmployeeSelect"); if(!select)return;
@@ -1722,10 +1727,10 @@ function showEmployeeHistory(id){
  const rows=state.attendance.filter(a=>a.employeeId===id).slice().sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.clockIn||"").localeCompare(a.clockIn||""));
  const html=rows.length?table(rows.map(a=>{
    const sales=state.sales.filter(x=>x.employeeId===id&&x.date===a.date).reduce((t,x)=>t+Number(x.amount||0),0);
-   const scheduled=scheduledSiteName(e,a.date);
+   const scheduled=siteLabel(a.scheduledSiteId||scheduledSiteId(e,a.date));
    const actual=siteLabel(a.actualSiteId||a.siteId||"");
-   return [a.date,scheduled,actual,a.clockIn||"—",a.clockOut||"—",statusBadge(a.status||"awol"),money(sales),money(pay(e,a.date))];
- }),["DATE","SCHEDULED SITE","ACTUAL SITE","TIME IN","TIME OUT","STATUS","SALES","DAILY PAY"]):'<p class="muted">No DTR history for this employee yet.</p>';
+   return [a.date,scheduled,actual,employeeShiftLabel(e,a.date,a),a.clockIn||"—",a.clockOut||"—",statusBadge(a.status||"awol"),money(sales),money(pay(e,a.date))];
+ }),["DATE","SCHEDULED SITE","ACTUAL SITE","SHIFT","TIME IN","TIME OUT","STATUS","SALES","DAILY PAY"]):'<p class="muted">No DTR history for this employee yet.</p>';
  const box=$("employeeHistory");
  if(box){
    box.innerHTML=`<div class="history-head"><div><h3>${e.name} — DTR History</h3><p class="muted">${e.id}</p></div><button type="button" id="closeHistory">CLOSE</button></div>${html}`;

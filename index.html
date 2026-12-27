@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Big Guy's — Employee DTR</title>
-<link rel="stylesheet" href="styles.css?v=20261227-face-sales">
+<link rel="stylesheet" href="styles.css?v=20261227-two-shifts">
 <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
 <script src="firebase-config.js"></script>
-<script src="firebase-sync.js?v=20261227-face-sales"></script>
+<script src="shift-policy.js?v=20261227-two-shifts"></script><script src="firebase-sync.js?v=20261227-two-shifts"></script>
 </head>
 <body>
 <div id="dtrLocationGate" class="dtr-access-gate" role="dialog" aria-modal="true" aria-labelledby="dtrLocationTitle">
@@ -52,6 +52,7 @@
 <div id="recognized" class="recognized hidden">
   <strong id="employeeName"></strong>
   <span id="employeeId"></span>
+  <span id="employeeDutyShift" class="employee-duty-shift"></span>
   <span id="attendanceStatus" class="attendance-status"></span>
 </div>
 
@@ -262,6 +263,6 @@
   window.addEventListener('focus',checkLocation);
 })();
 </script>
-<script src="app.js?v=20261227-face-sales"></script>
+<script src="app.js?v=20261227-two-shifts"></script>
 </body>
 </html>
