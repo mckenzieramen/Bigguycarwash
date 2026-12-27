@@ -417,3 +417,20 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 @media(max-width:700px){.unified-roster-scroll,.unified-attendance-scroll{max-height:68dvh}.unified-roster-table{min-width:1110px}.unified-roster-table .unified-roster-slot{width:108px}.unified-group-row th{padding:11px 10px!important}.unified-group-label{font-size:13px}}
 .unified-site-row small{margin-left:12px;color:#8faec3;font-size:10px;font-weight:500}
 .unified-roster-table .unified-group-label,.unified-attendance-table .unified-group-label{position:sticky;left:12px;z-index:1}
+
+/* Employee-first weekly assignment matrix: one cell per employee/date. */
+.roster-legend{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:3px 0 10px}
+.roster-key{font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:5px;padding:6px 9px;border-radius:6px;border:1px solid #35516a;color:#dbe8f2;background:#091c2b}
+.roster-key::before{content:"";width:7px;height:7px;border-radius:50%;background:#7f91a0}
+.roster-key.early::before{background:#55b7ed}.roster-key.late::before{background:#b6a6fa}.roster-key.off::before{background:#d8b56f}
+.employee-roster-table{min-width:1300px}
+.employee-roster-table .unified-roster-slot{width:200px;padding:10px 12px}
+.employee-roster-table .unified-roster-slot strong{display:block;color:#f0f6fc;font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.employee-roster-table .unified-roster-slot small{display:block;color:#829db2;margin-top:4px;font-size:10px}
+.employee-roster-table .employee-assignment-select{height:39px;font-size:12px;font-weight:700}
+.employee-roster-table .assignment-early{background:#0c2941}.employee-roster-table .assignment-early select{background:#153952!important;border-color:#3c82b1;color:#d0eeff!important}
+.employee-roster-table .assignment-late{background:#252742}.employee-roster-table .assignment-late select{background:#36345b!important;border-color:#8276bc;color:#eee8ff!important}
+.employee-roster-table .assignment-off{background:#302921}.employee-roster-table .assignment-off select{background:#3a3023!important;border-color:#927447;color:#ffe0a9!important}
+.employee-roster-table .assignment-empty select{color:#9aafbe!important}
+.employee-roster-table .roster-empty{padding:20px;color:#a4bbcc;text-align:center}
+@media(max-width:700px){.employee-roster-table{min-width:1230px}.employee-roster-table .unified-roster-slot{width:156px}.roster-key{font-size:10px}}

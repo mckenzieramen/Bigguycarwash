@@ -244,7 +244,7 @@
       throw err;
     }finally{clearTimeout(timer);}
   }
-  async function changeScheduleWeek(weekKey,scheduleMap,removeOnly=false,pruneOnly=false){
+  async function changeScheduleWeek(weekKey,scheduleMap,removeOnly=false,pruneOnly=false,options={}){
     if(quotaUntil()>Date.now())throw scheduleQuotaError('Firebase quota exceeded. Retry after the 2-minute pause.');
     if(scheduleOperation)throw new Error('Another schedule operation is already in progress.');
     scheduleOperation=true;
@@ -262,6 +262,8 @@
       if(!docs.length&&!removeOnly&&!pruneOnly)throw new Error('Add employees before creating a schedule.');
       const records=docs.map(doc=>({doc,employee:{...decodeFields(doc.fields),id:doc.name.split('/').pop()}}));
       const weeks=new Set(records.flatMap(({employee})=>Object.keys(weeklyMap(employee)).filter(isWeekKey)));
+      if(!removeOnly&&!pruneOnly&&typeof options.expectedExisting==="boolean"&&weeks.has(weekKey)!==options.expectedExisting)throw new Error("The saved schedule changed. Reload the existing week before saving.");
+      if(!removeOnly&&!pruneOnly&&typeof options.expectedExisting==="boolean"&&records.some(({employee})=>!Object.prototype.hasOwnProperty.call(scheduleMap||{},String(employee.id))))throw new Error("Employee roster changed. Reload the week before saving.");
       if(!removeOnly&&!pruneOnly)weeks.add(weekKey);
       const latest=[...weeks].sort().slice(-4);
       if(!removeOnly&&!pruneOnly&&!latest.includes(weekKey))throw new Error('This week is older than the latest four saved weeks. Choose a newer week.');
@@ -286,7 +288,7 @@
       return {employees};
     }finally{scheduleOperation=false;}
   }
-  async function saveScheduleWeek(weekKey,scheduleMap){return changeScheduleWeek(weekKey,scheduleMap);}
+  async function saveScheduleWeek(weekKey,scheduleMap,options={}){return changeScheduleWeek(weekKey,scheduleMap,false,false,options);}
   async function deleteScheduleWeek(weekKey){return changeScheduleWeek(weekKey,null,true);}
   async function pruneScheduleWeeks(){return changeScheduleWeek(null,null,false,true);}
   function serializeFaceSamples(samples){if(!Array.isArray(samples)||samples.length<5)throw new Error('invalid-argument: at least 5 face samples are required.');return samples.map((sample,i)=>{const a=Array.from(sample||[]);if(a.length!==128)throw new Error(`invalid-argument: face sample ${i+1} must contain 128 values.`);return a.map((n,j)=>{const v=Number(n);if(!Number.isFinite(v))throw new Error(`invalid-argument: face sample ${i+1}, value ${j+1} is not a finite number.`);return v;});});}

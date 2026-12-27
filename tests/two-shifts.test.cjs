@@ -36,26 +36,30 @@ test('normalization preserves site fields, freezes each work shift and validates
  assert.throws(()=>shifts.normalizeWeek(emp,{Monday:'fake'}),/Invalid scheduled site/);
  assert.equal(shifts.assignmentForDate({start:'07:00',weeklySchedule:{Monday:'site1'}},date).shift.id,'08:00');
 });
-test('admin renders one table with two shift groups and one shared day-off group and never exposes shift selector on kiosk',()=>{
+test('admin uses one assignment per employee and day; shift is not selectable on kiosk',()=>{
  const admin=read('admin.js'),html=read('admin.html'),kiosk=read('index.html'),app=read('app.js');
  assert.match(html,/<select id="empStart" required><option value="08:00">8:00 AM – 6:00 PM<\/option><option value="09:00">9:00 AM – 7:00 PM/);
  assert.match(html,/Full Time — ₱250\/day/);
- assert.match(admin,/Object\.values\(window\.BigGuysShifts\.shifts\)\.map\(\(shift,i\)/);
- assert.match(admin,/data-roster-shift="\$\{shiftId\}"/);
- assert.match(admin,/buildRows\("off","off",rowLimits.off\)/);
+ assert.match(admin,/data-roster-employee=/);
  assert.match(admin,/A person can only be scheduled once per day/);
  assert.match(kiosk,/id="employeeDutyShift"/);
  assert.doesNotMatch(kiosk,/<select[^>]+(?:shift|Shift)/);
  assert.match(app,/scheduledStart:shift\.start,scheduledEnd:shift\.end,scheduledShiftId:shift\.id/);
  for(const page of [html,kiosk])assert.ok(page.indexOf('shift-policy.js')<page.indexOf('firebase-sync.js'));
 });
-test('shift-aware draft slots distinguish shifts and retain site metadata',()=>{
- const admin=read('admin.js'),ctx={};vm.runInNewContext(admin.slice(admin.indexOf('function rosterSlotKey('),admin.indexOf('function scheduleRosterAssignments(')),ctx);
- const base={rosterSite:'site1',rosterDay:'Monday',rosterRow:'0'};
- assert.notEqual(ctx.rosterSlotKey({dataset:{...base,rosterShift:'08:00'}}),ctx.rosterSlotKey({dataset:{...base,rosterShift:'09:00'}}));
- const map={};ctx.setRosterAssignment(map,'e1','Monday','site1','09:00');
- assert.equal(map.e1.Monday,'site1');assert.equal(map.e1.MondayShift,'09:00');
- ctx.setRosterAssignment(map,'e1','Monday','off','off');assert.equal(map.e1.MondayShift,undefined);
+test('assignment reader allows different employees at the same site, prevents duplicate employee/day and replaces shift',()=>{
+ const admin=read('admin.js'),cells=[];
+ const ctx={window:{BigGuysShifts:shifts},WEEKDAYS:shifts.days,document:{querySelectorAll:()=>cells}};
+ vm.runInNewContext(admin.slice(admin.indexOf('function rosterSlotKey('),admin.indexOf('function loadScheduleUiState(')),ctx);
+ const cell=(id,day,value)=>({dataset:{rosterEmployee:id,rosterDay:day},value});
+ cells.push(cell('e1','Monday','site1|08:00'),cell('e2','Monday','site1|08:00'),cell('e1','Tuesday','site2|09:00'));
+ let map=ctx.scheduleRosterAssignments();
+ assert.equal(map.e1.MondayShift,'08:00');assert.equal(map.e2.Monday,'site1');
+ cells[0].value='site3|09:00';map=ctx.scheduleRosterAssignments();assert.equal(map.e1.Monday,'site3');assert.equal(map.e1.MondayShift,'09:00');
+ cells[0].value='off';map=ctx.scheduleRosterAssignments();assert.equal(map.e1.Monday,'off');assert.equal(map.e1.MondayShift,undefined);
+ cells[0].value='';map=ctx.scheduleRosterAssignments();assert.equal(map.e1.Monday,'');
+ cells.push(cell('e1','Monday','site2|09:00'));assert.throws(()=>ctx.scheduleRosterAssignments(),/once per day/);
+ cells.pop();cells[0].value='site4|08:00';assert.throws(()=>ctx.scheduleRosterAssignments(),/Invalid site/);
 });
 function cloudFixture(){
  const data=new Map([['bigguys_employees/e1',emp]]);
@@ -78,31 +82,29 @@ test('Firebase rechecks employee roster when clocking in, rejects stale or wrong
  await assert.rejects(x.api.saveAttendance(punch),/already-recorded/);
  await assert.rejects(x.api.saveAttendance({...punch,id:'off',date:'2026-12-30'}),/No assigned shift/);
 });
-test('saved roster renders existing site/shift selections in correct group; old drafts fall back to default shift',()=>{
+test('employee matrix renders each employee once, loads saved assignments and preserves legacy drafts',()=>{
  const admin=read('admin.js'),root={dataset:{},innerHTML:'',querySelector(){return null;},querySelectorAll(){return [];}}, summary={};
  const e2={id:'e2',name:'Legacy Worker',start:'07:00',weeklySchedules:{[week]:{Monday:'site1'}}};
  const employees=[emp,e2];
  const state={employees,scheduleWeekOf:week,scheduleDrafts:{}};
  const ctx={window:{BigGuysShifts:shifts},state,scheduleMode:'scheduled',scheduleEditingWeek:week,scheduleDraftActive:false,scheduleDraftWeek:'',scheduleBlankDraft:false,rosterEditContext:'',rosterEditSlots:null,
  $:id=>id==='scheduleRoster'?root:id==='scheduleWeekOf'?{value:week}:id==='scheduleWeekSummary'?summary:null,mondayOfWeek:s=>s,today:()=>week,addDaysISO:(x,n)=>x+'+'+n,prettyScheduleDate:x=>x,hasSavedScheduleForWeek:()=>true,rosterEmployees:()=>employees,
- scheduleForEmployee:(e,w)=>shifts.normalizeWeek(e,e.weeklySchedules?.[w]||{}),scheduleDraftForWeek:()=>({}),draftAssignmentsForWeek:()=>({e1:{Monday:'site1'}}),
- DTR_SITES:{site1:{name:'Site 1'},site2:{name:'Site 2'},site3:{name:'Site 3'}},employeeOptions:selected=>'<option value="'+selected+'">'+selected+'</option>',normalizeRosterDuplicates(){}};
+ scheduleForEmployee:(e,w)=>shifts.normalizeWeek(e,e.weeklySchedules?.[w]||{}),draftAssignmentsForWeek:()=>({e1:{Monday:'site1'}}),
+ DTR_SITES:{site1:{name:'Site 1'},site2:{name:'Site 2'},site3:{name:'Site 3'}}};
+ vm.runInNewContext(admin.slice(admin.indexOf('function rosterSlotKey('),admin.indexOf('function loadScheduleUiState(')),ctx);
  vm.runInNewContext(admin.slice(admin.indexOf('function renderScheduleRoster('),admin.indexOf('function scrollContainerKey(')),ctx);ctx.renderScheduleRoster();
  assert.equal((root.innerHTML.match(/<table\b/g)||[]).length,1);
- assert.equal((root.innerHTML.match(/<thead>/g)||[]).length,1);
- assert.equal((root.innerHTML.match(/<tbody\b/g)||[]).length,3);
- assert.equal((root.innerHTML.match(/unified-roster-scroll/g)||[]).length,1);
- assert.ok(root.innerHTML.indexOf('8:00 AM – 6:00 PM')<root.innerHTML.indexOf('9:00 AM – 7:00 PM'));
- assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="09:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
- assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="08:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e2">/);
- assert.match(root.innerHTML,/data-roster-site="site2" data-roster-shift="08:00" data-roster-day="Tuesday" data-roster-row="0"[^>]*><option value="e1">/);
- assert.match(root.innerHTML,/data-roster-site="off" data-roster-shift="off" data-roster-day="Wednesday" data-roster-row="0"[^>]*><option value="e1">/);
- ctx.scheduleMode='create';ctx.scheduleDraftActive=true;ctx.scheduleDraftWeek=week;
- ctx.renderScheduleRoster();
- assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="08:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
- assert.doesNotMatch(root.innerHTML,/data-roster-site="site1" data-roster-shift="09:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
+ assert.equal((root.innerHTML.match(/data-employee-row=/g)||[]).length,2);
+ assert.equal((root.innerHTML.match(/data-roster-employee=/g)||[]).length,14);
+ const cell=(id,day)=>root.innerHTML.match(new RegExp('data-roster-employee="'+id+'" data-roster-day="'+day+'"[^>]*>(.*?)</select>'))[1];
+ assert.match(cell('e1','Monday'),/value="site1\|09:00" selected/);
+ assert.match(cell('e2','Monday'),/value="site1\|08:00" selected/);
+ assert.match(cell('e1','Tuesday'),/value="site2\|08:00" selected/);
+ assert.match(cell('e1','Wednesday'),/value="off" selected/);
+ ctx.scheduleMode='create';ctx.scheduleEditingWeek='';ctx.renderScheduleRoster();
+ assert.match(cell('e1','Monday'),/value="site1\|08:00" selected/);
+ assert.match(cell('e1','Tuesday'),/value="" selected/);
 });
-
 test('one attendance table groups actual daily assignments and preserves recorded and unassigned employees',()=>{
  const admin=read('admin.js');
  const employees=[

@@ -109,3 +109,13 @@ test('concurrent employee update rejects conditional commit without overwriting 
  await assert.rejects(m.cloud.saveScheduleWeek('2026-12-28',{}),/Concurrent change/);
  assert.deepEqual(m.records,before);
 });
+
+test('creating an already saved week fails without overwriting and updating replaces one assignment',async()=>{
+ const m=mock(),before=clone(m.records),week=weeks.at(-1);
+ await assert.rejects(m.cloud.saveScheduleWeek(week,{a:{Monday:'site3'},b:{Monday:'off'}},{expectedExisting:false}),/saved schedule changed/);
+ assert.deepEqual(m.records,before);
+ await m.cloud.saveScheduleWeek(week,{a:{Monday:'site3',MondayShift:'09:00'},b:{Monday:'off'}},{expectedExisting:true});
+ assert.equal(m.records.a.weeklySchedules[week].Monday,'site3');
+ assert.equal(m.records.a.weeklySchedules[week].MondayShift,'09:00');
+ assert.equal(m.records.b.weeklySchedules[week].Monday,'off');
+});

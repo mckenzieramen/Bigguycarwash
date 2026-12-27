@@ -458,69 +458,35 @@ function rosterEmployees(){
    seen.add(id);return true;
  });
 }
-function employeeOptions(selected=""){
- return '<option value=""></option>'+rosterEmployees().map(e=>`<option value="${String(e.id).replace(/"/g,"&quot;")}" ${String(e.id)===String(selected)?"selected":""}>${String(e.name||e.id).replace(/[&<>]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch]))}</option>`).join("");
+// A single employee/day cell owns its assignment. Site and shift are one
+// atomic selection, not independent slots that can duplicate an employee.
+function rosterSlotKey(sel){return JSON.stringify([String(sel.dataset.rosterEmployee),sel.dataset.rosterDay]);}
+function rosterValue(site,shift){return site==="off"?"off":site&&window.BigGuysShifts.sites.includes(site)&&window.BigGuysShifts.validShift(shift)?site+"|"+shift:"";}
+function parseRosterValue(value){
+ if(!value)return {site:"",shift:""};
+ if(value==="off")return {site:"off",shift:""};
+ const [site,shift,...extra]=String(value).split("|");
+ if(extra.length||!window.BigGuysShifts.sites.includes(site)||!window.BigGuysShifts.validShift(shift))throw Error("Invalid site or duty shift.");
+ return {site,shift};
 }
-function rosterSlotKey(sel){return `${sel.dataset.rosterSite}|${sel.dataset.rosterShift||"off"}|${sel.dataset.rosterDay}|${sel.dataset.rosterRow}`;}
 function setRosterAssignment(out,id,day,site,shift){
  if(!id)return;
  if(!out[id])out[id]={};
  out[id][day]=site;
- if(site==="off")delete out[id][day+"Shift"];
+ if(!site||site==="off")delete out[id][day+"Shift"];
  else out[id][day+"Shift"]=shift;
 }
 function scheduleRosterAssignments(){
- const out={};
- document.querySelectorAll('#scheduleRoster [data-roster-site][data-roster-day]').forEach(sel=>{
-   const id=sel.value,site=sel.dataset.rosterSite,day=sel.dataset.rosterDay;
-   setRosterAssignment(out,id,day,site,sel.dataset.rosterShift);
+ const out=Object.create(null),seen=new Set();
+ document.querySelectorAll('#scheduleRoster select[data-roster-employee][data-roster-day]').forEach(sel=>{
+   const id=String(sel.dataset.rosterEmployee||""),day=sel.dataset.rosterDay,key=rosterSlotKey(sel);
+   if(!id||!WEEKDAYS.includes(day))throw Error("Invalid employee or schedule day.");
+   if(seen.has(key))throw Error("A person can only be scheduled once per day. Reload the schedule before saving.");
+   seen.add(key);
+   const {site,shift}=parseRosterValue(sel.value);
+   setRosterAssignment(out,id,day,site,shift);
  });
  return out;
-}
-function refreshRosterDayAvailability(day){
- const selects=[...document.querySelectorAll(`#scheduleRoster select[data-roster-day="${day}"]`)];
- const used=new Set();
- selects.forEach(sel=>{
-   const id=String(sel.value||"");
-   if(id)used.add(id);
- });
- selects.forEach(sel=>{
-   const current=String(sel.value||"");
-   [...sel.options].forEach(opt=>{
-     const id=String(opt.value||"");
-     const disabled=!!id && id!==current && used.has(id);
-     if(opt.disabled!==disabled)opt.disabled=disabled;
-   });
- });
-}
-function normalizeRosterDuplicates(){
- const days=WEEKDAYS;
- days.forEach(day=>{
-   const seen=new Set();
-   document.querySelectorAll(`#scheduleRoster select[data-roster-day="${day}"]`).forEach(sel=>{
-     const id=String(sel.value||"");
-     if(!id)return;
-     if(seen.has(id)){
-       sel.value="";
-     }else{
-       seen.add(id);
-     }
-   });
-   refreshRosterDayAvailability(day);
- });
-}
-function syncRosterDuplicateDay(changed){
- const day=changed?.dataset?.rosterDay;
- if(!day)return;
- const id=String(changed.value||"");
- if(id){
-   const duplicate=[...document.querySelectorAll(`#scheduleRoster select[data-roster-day="${day}"]`)].some(sel=>sel!==changed&&String(sel.value||"")===id);
-   if(duplicate){
-     changed.value="";
-     alert("This employee is already scheduled on this day. One employee can only have one site or Day Off per day.");
-   }
- }
- refreshRosterDayAvailability(day);
 }
 function loadScheduleUiState(){
   try{
@@ -549,7 +515,7 @@ function restoreScheduleUiState(){
   const saved=loadScheduleUiState();
   if(saved){
     scheduleMode=saved.mode;
-    scheduleEditingWeek=""; // Reopen only on explicit EDIT
+    scheduleEditingWeek=saved.editingWeek||""; // Reopen the selected saved week after reload
     scheduleDraftActive=saved.draftActive===true;
     scheduleDraftWeek=saved.draftWeek||"";
     scheduleSelectedDate=saved.selectedDate||saved.week||"";
@@ -584,18 +550,11 @@ function scheduleDraftForWeek(weekOf){
 }
 function captureCurrentScheduleDraft(weekOf){
  const key=mondayOfWeek(weekOf||today());
- const draft={};
- const slots={};
- document.querySelectorAll('#scheduleRoster select[data-roster-site][data-roster-day]').forEach(sel=>{
-   const id=String(sel.value||"");
-   const day=sel.dataset.rosterDay;
-   const site=sel.dataset.rosterSite;
-   if(!day||!site)return;
-   slots[rosterSlotKey(sel)]=id;
-   setRosterAssignment(draft,id,day,site,sel.dataset.rosterShift);
- });
+ const selects=document.querySelectorAll('#scheduleRoster select[data-roster-employee][data-roster-day]');
+ // Ignore a hidden/unloaded roster or a table belonging to a different week.
+ if(!selects.length||$("scheduleRoster")?.dataset.rosterContext!==`create|${key}|`)return scheduleDraftForWeek(key);
+ const draft=scheduleRosterAssignments();
  state.scheduleDrafts=state.scheduleDrafts||{};
- draft.__slots=slots;
  state.scheduleDrafts[key]=draft;
  if(scheduleMode==="create"){scheduleDraftActive=true;scheduleDraftWeek=key;persistScheduleUiState();}
  state.scheduleWeekOf=key;
@@ -886,6 +845,10 @@ function renderSchedules(){
    }
    scheduleModeInitialized=true;
  }
+ if(scheduleMode==="create"&&hasSavedScheduleForWeek(weekOf)){
+   scheduleMode="scheduled";scheduleEditingWeek=weekOf;scheduleDraftActive=false;scheduleDraftWeek="";
+   rosterEditContext="";rosterEditSlots=null;
+ }
  if(scheduleMode==="create")scheduleBlankDraft=!scheduleDraftForWeek(weekOf);
  else scheduleBlankDraft=!hasSavedScheduleForWeek(weekOf);
  renderSavedScheduleWeeks();
@@ -940,32 +903,29 @@ function confirmScheduleSave(weekOf,updating){
 async function saveRosterSchedule(){
  if(scheduleSaveInProgress)return;
  const weekOf=mondayOfWeek($("scheduleWeekOf")?.value||today());
- const updating=scheduleMode==="scheduled"?scheduleEditingWeek===weekOf:hasSavedScheduleForWeek(weekOf);
- if(scheduleMode==="scheduled"&&!updating){alert("Click EDIT on a saved week before updating it.");return;}
+ if(scheduleMode==="create"&&hasSavedScheduleForWeek(weekOf)){
+   renderSchedules();alert("This week already has a saved schedule. Edit the existing schedule instead.");return;
+ }
+ const updating=scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf&&hasSavedScheduleForWeek(weekOf);
+ if(scheduleMode==="scheduled"&&!updating){alert("Choose a saved week before updating it.");return;}
  scheduleSaveInProgress=true;
  try{
    if(!await confirmScheduleSave(weekOf,updating))return;
    scheduleMutationVersion++;
    scheduleActionMessage="Saving schedule to Firebase…";renderScheduleActionNote();
    if($("saveRosterSchedule"))$("saveRosterSchedule").disabled=true;
-   if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
-   const duplicateDays=[];
-   WEEKDAYS.forEach(day=>{
-     const seen=new Set();
-     document.querySelectorAll(`#scheduleRoster select[data-roster-day="${day}"]`).forEach(sel=>{
-       const id=String(sel.value||"");
-       if(!id)return;
-       if(seen.has(id)) duplicateDays.push(day);
-       seen.add(id);
-     });
-   });
-   if(duplicateDays.length){ alert(`A person can only be scheduled once per day. Please fix: ${[...new Set(duplicateDays)].join(", ")}.`); return; }
-
+   if(mondayOfWeek($("scheduleWeekOf")?.value||today())!==weekOf)throw Error("The selected week changed. Please review it again.");
    const assignments=scheduleRosterAssignments();
+   if(!Object.keys(assignments).length)throw Error("No employee schedule is loaded.");
+   if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
    if(window.BigGuysCloud?.saveScheduleWeek){
      const scheduleMap={};
-     state.employees.forEach(employee=>{scheduleMap[String(employee.id)]=window.BigGuysShifts.normalizeWeek(employee,assignments[String(employee.id)]||{});});
-     const fresh=await window.BigGuysCloud.saveScheduleWeek(weekOf,scheduleMap);
+     rosterEmployees().forEach(employee=>{
+       const days=assignments[String(employee.id)];
+       if(!days||WEEKDAYS.some(day=>!Object.prototype.hasOwnProperty.call(days,day)))throw Error("Employee roster changed. Reload the week before saving.");
+       scheduleMap[String(employee.id)]=window.BigGuysShifts.normalizeWeek(employee,days);
+     });
+     const fresh=await window.BigGuysCloud.saveScheduleWeek(weekOf,scheduleMap,{expectedExisting:updating});
      if(!Array.isArray(fresh?.employees))throw new Error("Firebase schedule save was not confirmed.");
      state.employees=fresh.employees;
    }else{
@@ -975,8 +935,8 @@ async function saveRosterSchedule(){
    clearScheduleDraft(weekOf);
    // Preserve the edited week in the roster after a successful update.
     rosterEditContext="";rosterEditSlots=null;
-    scheduleEditingWeek="";
-    scheduleBlankDraft=true;
+    scheduleEditingWeek=weekOf;
+    scheduleBlankDraft=false;
     scheduleMode='scheduled';
    persistScheduleUiState();
    cacheState();
@@ -991,7 +951,7 @@ async function saveRosterSchedule(){
     const week=mondayOfWeek($("scheduleWeekOf")?.value||today());
     rosterEditContext=`${scheduleMode}|${week}|${scheduleEditingWeek}`;
     rosterEditSlots={};
-    document.querySelectorAll('#scheduleRoster [data-roster-site][data-roster-day]').forEach(input=>{
+    document.querySelectorAll('#scheduleRoster select[data-roster-employee][data-roster-day]').forEach(input=>{
       rosterEditSlots[rosterSlotKey(input)]=input.value;
     });
     $("dashboard").classList.add("hidden");
@@ -1015,77 +975,46 @@ function renderScheduleRoster(){
  const selectedDate=$("scheduleWeekOf")?.value||state.scheduleWeekOf||today();
  const weekOf=mondayOfWeek(selectedDate);
  const days=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
- const siteOrder=["site1","site2","site3","off"];
- const rowLimits={site1:10,site2:5,site3:5,off:5};
  const escapeHtml=v=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
- const draft=(scheduleMode==="create" && scheduleDraftActive && scheduleDraftWeek===weekOf)?draftAssignmentsForWeek(weekOf):null;
+ const draft=scheduleMode==="create"?draftAssignmentsForWeek(weekOf):null;
  const viewingSavedWeek=scheduleMode==="scheduled"&&scheduleEditingWeek===weekOf&&hasSavedScheduleForWeek(weekOf);
- const showRoster=scheduleMode!=="scheduled"||viewingSavedWeek;
  const context=`${scheduleMode}|${weekOf}|${scheduleEditingWeek}`;
- const slots=rosterEditContext===context?rosterEditSlots:(scheduleMode==="create"?scheduleDraftForWeek(weekOf)?.__slots:null);
- const employeeList=rosterEmployees();
- const assignment=(e,day)=>{
-   if(scheduleMode==="create"){
-     const days=draft?.[String(e.id)]||{};
-     return {site:days[day]||"",shift:days[day+"Shift"]||window.BigGuysShifts.defaultShift(e).id};
-   }
-   if(scheduleBlankDraft)return {site:"",shift:""};
-   const schedule=scheduleForEmployee(e,weekOf,true);
-   return {site:schedule[day]||"",shift:schedule[day+"Shift"]||window.BigGuysShifts.defaultShift(e).id};
- };
- const employeeAt=(siteId,shiftId,day,rowIndex)=>{
-   const slot=`${siteId}|${shiftId}|${day}|${rowIndex}`;
-   if(slots&&Object.prototype.hasOwnProperty.call(slots,slot))return slots[slot];
-   const matches=employeeList.filter(e=>{const a=assignment(e,day);return a.site===siteId&&(siteId==="off"||a.shift===shiftId);});
-   return matches[rowIndex]?.id||"";
- };
- const buildRows=(siteId,shiftId,maxRows)=>{
-   // Expand old/saved rosters if they contain more employees than the usual
-   // slot capacity so no assigned person disappears on upgrade.
-   const count=Math.max(maxRows,...days.map(day=>employeeList.filter(e=>{const a=assignment(e,day);return a.site===siteId&&(siteId==="off"||a.shift===shiftId);}).length),
-     ...Object.keys(slots||{}).filter(key=>key.startsWith(siteId+"|"+shiftId+"|")).map(key=>Number(key.split("|").pop())+1).filter(Number.isFinite));
-   return Array.from({length:count},(_,rowIndex)=>{
-     const cells=days.map(day=>{
-       const selected=employeeAt(siteId,shiftId,day,rowIndex);
-       return `<td class="site-roster-cell ${selected?"has-name":"empty"}"><select class="site-roster-select" data-roster-site="${siteId}" data-roster-shift="${shiftId}" data-roster-day="${day}" data-roster-row="${rowIndex}" aria-label="${escapeHtml(siteId)} ${escapeHtml(shiftId==="off"?"Day Off":window.BigGuysShifts.shifts[shiftId].label)} ${escapeHtml(day)} employee">${employeeOptions(selected)}</select></td>`;
-     }).join("");
-     return `<tr class="unified-roster-entry"><th class="unified-roster-slot" scope="row">${escapeHtml(siteId==="off"?"Off":DTR_SITES[siteId].name.split(" - ")[0])} · ${rowIndex+1}</th>${cells}</tr>`;
-   }).join("");
- };
- const makeSiteRows=(siteId,shiftId,title,maxRows)=>{
-   const mapUrl=siteId==="site1"?"https://www.google.com/maps/@14.118861,122.950854,16z":siteId==="site3"?"https://www.google.com/maps/search/?api=1&query=14.091396%2C122.946775":"";
-   const mapLink=mapUrl?`<a href="${mapUrl}" target="_blank" rel="noopener noreferrer">View map ↗</a>`:"";
-   const site=DTR_SITES[siteId];
-   const coords=Number.isFinite(site.lat)&&Number.isFinite(site.lng)?`<small>${site.lat}, ${site.lng}</small>`:"";
-   return `<tr class="unified-site-row"><th colspan="8" scope="row"><span>${escapeHtml(title)}</span>${coords}${mapLink}</th></tr>${buildRows(siteId,shiftId,maxRows)}`;
- };
- if(!showRoster){
-   root.innerHTML='<div class="schedule-editor-empty"><strong>No schedule loaded.</strong><span>Choose a saved week above and click EDIT to load it here.</span></div>';
-   const summary=$("scheduleWeekSummary");
-   if(summary)summary.innerHTML=`<strong>Schedule week:</strong><span>${prettyScheduleDate(weekOf)} – ${prettyScheduleDate(addDaysISO(weekOf,6))}</span>`;
-   return;
- }
- const header=`<thead><tr><th class="unified-roster-slot" scope="col">Site / slot</th>${days.map((day,i)=>`<th scope="col"><span>${day}</span><small>${prettyScheduleDate(addDaysISO(weekOf,i))}</small></th>`).join("")}</tr></thead>`;
- const sections=Object.values(window.BigGuysShifts.shifts).map((shift,i)=>{
-   const siteRows=siteOrder.filter(id=>id!=="off").map(siteId=>makeSiteRows(siteId,shift.id,DTR_SITES[siteId].name,rowLimits[siteId])).join("");
-   return `<tbody aria-label="Shift ${i+1}"><tr class="unified-group-row group-${i===0?"early":"late"}"><th colspan="8" scope="rowgroup"><span class="unified-group-label">${shift.label}</span><span class="unified-group-count">Shift ${i+1}</span></th></tr>${siteRows}</tbody>`;
- }).join("")+`<tbody aria-label="Day Off"><tr class="unified-group-row group-off"><th colspan="8" scope="rowgroup"><span class="unified-group-label">Day Off</span></th></tr>${buildRows("off","off",rowLimits.off)}</tbody>`;
- const markup=`<div class="table-scroll unified-roster-scroll" tabindex="0" role="region" aria-label="Weekly schedule, both shifts"><table class="unified-roster-table" aria-label="Weekly site schedule">${header}${sections}</table></div>`;
- if(root.dataset.rosterContext===context && root.dataset.rosterMarkup===markup && root.querySelector('.site-roster-select'))return;
- root.dataset.rosterContext=context;
- root.dataset.rosterMarkup=markup;
- root.innerHTML=markup;
- root.querySelectorAll('.site-roster-select').forEach(sel=>sel.addEventListener('change',()=>{
-   syncRosterDuplicateDay(sel);
-   sel.closest('.site-roster-cell')?.classList.toggle('has-name',!!sel.value);
-   sel.closest('.site-roster-cell')?.classList.toggle('empty',!sel.value);
-   rosterEditContext=context;rosterEditSlots={};
-   root.querySelectorAll('.site-roster-select').forEach(input=>{rosterEditSlots[rosterSlotKey(input)]=input.value;});
-   if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
- }));
- normalizeRosterDuplicates();
  const summary=$("scheduleWeekSummary");
  if(summary)summary.innerHTML=`<strong>Schedule week:</strong><span>${prettyScheduleDate(weekOf)} – ${prettyScheduleDate(addDaysISO(weekOf,6))}</span>`;
+ if(scheduleMode==="scheduled"&&!viewingSavedWeek){
+   root.innerHTML='<div class="schedule-editor-empty"><strong>No schedule loaded.</strong><span>Choose a saved week above to load its employee schedule.</span></div>';
+   root.dataset.rosterContext="";return;
+ }
+ const slots=rosterEditContext===context?rosterEditSlots:null;
+ const employees=rosterEmployees();
+ const shifts=Object.values(window.BigGuysShifts.shifts);
+ const valueFor=(employee,day)=>{
+   const key=JSON.stringify([String(employee.id),day]);
+   if(slots&&Object.prototype.hasOwnProperty.call(slots,key))return slots[key];
+   const schedule=scheduleMode==="create"?draft?.[String(employee.id)]||{}:scheduleForEmployee(employee,weekOf,true);
+   return rosterValue(schedule[day],schedule[day+"Shift"]||window.BigGuysShifts.defaultShift(employee).id);
+ };
+ const tone=value=>value==="off"?"off":value.endsWith("|08:00")?"early":value.endsWith("|09:00")?"late":"empty";
+ const options=(selected)=>{
+   const opt=(value,label)=>`<option value="${value}"${selected===value?" selected":""}>${escapeHtml(label)}</option>`;
+   return opt("","Unassigned")+shifts.map((shift,i)=>`<optgroup label="Shift ${i+1} · ${shift.label}">${window.BigGuysShifts.sites.map(site=>opt(rosterValue(site,shift.id),DTR_SITES[site].name.split(" - ")[0]+" · "+(i===0?"8AM–6PM":"9AM–7PM"))).join("")}</optgroup>`).join("")+opt("off","Day Off");
+ };
+ const header=`<thead><tr><th class="unified-roster-slot" scope="col">Employee</th>${days.map((day,i)=>`<th scope="col"><span>${day}</span><small>${prettyScheduleDate(addDaysISO(weekOf,i))}</small></th>`).join("")}</tr></thead>`;
+ const rows=employees.map(employee=>`<tr class="unified-roster-entry" data-employee-row="${escapeHtml(employee.id)}"><th class="unified-roster-slot" scope="row"><strong>${escapeHtml(employee.name||employee.id)}</strong><small>${escapeHtml(employee.id)}</small></th>${days.map(day=>{
+   const value=valueFor(employee,day);
+   return `<td class="site-roster-cell assignment-${tone(value)}"><select class="site-roster-select employee-assignment-select" data-roster-employee="${escapeHtml(employee.id)}" data-roster-day="${day}" aria-label="${escapeHtml(employee.name||employee.id)} · ${day} site and shift">${options(value)}</select></td>`;
+ }).join("")}</tr>`).join("");
+ const legend='<div class="roster-legend"><span class="roster-key early">8 AM – 6 PM</span><span class="roster-key late">9 AM – 7 PM</span><span class="roster-key off">Day Off</span><span class="roster-key empty">Unassigned</span></div>';
+ const markup=legend+`<div class="table-scroll unified-roster-scroll" tabindex="0" role="region" aria-label="Weekly schedule, one employee per row"><table class="unified-roster-table employee-roster-table" aria-label="Weekly employee schedule">${header}<tbody>${rows||'<tr><td colspan="8" class="roster-empty">Add employees to create a schedule.</td></tr>'}</tbody></table></div>`;
+ if(root.dataset.rosterContext===context&&root.dataset.rosterMarkup===markup&&root.querySelector('.employee-assignment-select'))return;
+ root.dataset.rosterContext=context;root.dataset.rosterMarkup=markup;root.innerHTML=markup;
+ root.querySelectorAll('.employee-assignment-select').forEach(sel=>sel.addEventListener('change',()=>{
+   const cell=sel.closest('.site-roster-cell');
+   if(cell){cell.classList.remove("assignment-early","assignment-late","assignment-off","assignment-empty");cell.classList.add("assignment-"+tone(sel.value));}
+   rosterEditContext=context;rosterEditSlots={};
+   root.querySelectorAll('.employee-assignment-select').forEach(input=>{rosterEditSlots[rosterSlotKey(input)]=input.value;});
+   if(scheduleMode==="create")captureCurrentScheduleDraft(weekOf);
+ }));
 }
 
 function scrollContainerKey(el,i=0){
@@ -1973,12 +1902,11 @@ $("scheduleWeekOf")?.addEventListener("change",()=>{
  scheduleSelectedDate=selected;
  const weekOf=mondayOfWeek(selected);
  state.scheduleWeekOf=weekOf;
- if(scheduleMode==="scheduled"){
-   scheduleEditingWeek=""; // Date changes do not open saved weeks
-    scheduleBlankDraft=true;
+ rosterEditContext="";rosterEditSlots=null;
+ if(hasSavedScheduleForWeek(weekOf)){
+   scheduleMode="scheduled";scheduleEditingWeek=weekOf;scheduleDraftActive=false;scheduleDraftWeek="";scheduleBlankDraft=false;
  }else{
-   scheduleEditingWeek="";
-   scheduleDraftActive=!!scheduleDraftForWeek(weekOf);scheduleDraftWeek=scheduleDraftActive?weekOf:"";
+   scheduleMode="create";scheduleEditingWeek="";
    scheduleDraftActive=!!scheduleDraftForWeek(weekOf);scheduleDraftWeek=scheduleDraftActive?weekOf:"";
    scheduleBlankDraft=!scheduleDraftForWeek(weekOf);
  }
@@ -1994,17 +1922,14 @@ $("schedulePreviewSource")?.addEventListener("change",renderSchedulePreviewSourc
 $("retryScheduleCleanup")?.addEventListener("click",()=>cleanupOldScheduleWeeks(true));
 $("scheduleModeScheduled")?.addEventListener("click",()=>{
  if(scheduleMode==="create" && $("scheduleRoster")) captureCurrentScheduleDraft(state.scheduleWeekOf||$("scheduleWeekOf")?.value||today());
- // Opening the Scheduled category is a list view. Do not load a week until
- // the user explicitly clicks EDIT.
- scheduleEditingWeek="";
- scheduleDraftActive=false;
- scheduleDraftWeek="";
- scheduleBlankDraft=true;
- scheduleMode="scheduled";
- persistScheduleUiState();
- setScheduleMode("scheduled");
- renderSavedScheduleWeeks();
- renderScheduleRoster();
+ const week=mondayOfWeek($("scheduleWeekOf")?.value||today());
+ const selected=hasSavedScheduleForWeek(week)?week:savedScheduleWeeks().at(-1);
+ scheduleEditingWeek=selected||"";
+ scheduleDraftActive=false;scheduleDraftWeek="";
+ scheduleBlankDraft=!selected;scheduleMode="scheduled";
+ if(selected){$("scheduleWeekOf").value=selected;state.scheduleWeekOf=selected;scheduleSelectedDate=selected;}
+ rosterEditContext="";rosterEditSlots=null;
+ renderSchedules();
 });
 $("saveRosterSchedule")?.addEventListener("click",saveRosterSchedule);
 
