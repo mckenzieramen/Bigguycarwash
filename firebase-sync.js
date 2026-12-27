@@ -375,6 +375,19 @@
     });
   }
   async function saveSale(sale){await initFirebase();if(!isAdmin())throw new Error('Admin authentication required.');if(!sale?.id)throw new Error('invalid-argument: sale ID is missing.');await db.doc(`${C.sales}/${sale.id}`).set({...sale,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});return readCloud();}
+  async function saveUniformStatus(recordId,value){
+    await initFirebase();
+    if(!isAdmin())throw new Error('Admin authentication required.');
+    if(!['unchecked','complete','missing'].includes(value))throw new Error('Invalid uniform status.');
+    const ref=db.doc(`${C.attendance}/${recordId}`);
+    await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(!snap.exists||!snap.data().clockIn)throw new Error('Time In required.');
+      const entry={status:value,by:auth.currentUser.uid,at:new Date().toISOString()};
+      tx.update(ref,{uniformStatus:value,uniformHistory:firebase.firestore.FieldValue.arrayUnion(entry),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+    });
+    return readCloud();
+  }
   async function saveAttendance(record,snapshot){
     if(!record?.date||record.date<ATTENDANCE_START_DATE)throw new Error('Attendance tracking starts November 3, 2026.');
     await initFirebase();
@@ -487,5 +500,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();
