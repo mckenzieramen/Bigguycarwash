@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Big Guy's — Employee DTR</title>
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=20261227-face-sales">
 <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
 <script src="firebase-config.js"></script>
-<script src="firebase-sync.js?v=20261221-v96-quota-guard"></script>
+<script src="firebase-sync.js?v=20261227-face-sales"></script>
 </head>
 <body>
 <div id="dtrLocationGate" class="dtr-access-gate" role="dialog" aria-modal="true" aria-labelledby="dtrLocationTitle">
@@ -60,7 +60,26 @@
   <button type="button" id="timeOut" disabled>TIME OUT</button>
 </div>
 
-<div id="result"></div>
+<button type="button" id="enterSales" class="dtr-sales-button" disabled>ENTER SALES</button>
+<div id="result" role="status"></div>
+<dialog id="employeeSalesDialog" class="face-sales-dialog" aria-labelledby="employeeSalesTitle">
+ <form id="employeeSalesForm">
+  <h2 id="employeeSalesTitle">Enter Sales</h2>
+  <p class="muted" id="employeeSalesIdentity"></p>
+  <p class="muted" id="employeeSalesDate"></p>
+  <label for="employeeSalesAmount">Sales amount (₱)</label>
+  <input id="employeeSalesAmount" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required>
+  <label for="employeeSalesRemittance">Total remittance (₱)</label>
+  <input id="employeeSalesRemittance" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" required>
+  <label for="employeeSalesExpense">Other expenses (₱)</label>
+  <input id="employeeSalesExpense" type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" value="0" required>
+  <label for="employeeSalesCategory">Service category</label>
+  <select id="employeeSalesCategory" required><option value="">Choose category</option><option value="Carwash">Carwash</option><option value="Detailing">Detailing</option></select>
+  <p class="muted">Sales are recorded only after admin approval.</p>
+  <p id="employeeSalesStatus" role="status" aria-live="polite"></p>
+  <div class="face-sales-actions"><button id="cancelEmployeeSales" type="button" class="sale-secondary">Cancel</button><button id="submitEmployeeSales" type="submit">Submit for approval</button></div>
+ </form>
+</dialog>
 <p class="small">No employee ID and no Start Camera button are required. The camera starts automatically.</p>
 
 </section>
@@ -243,6 +262,6 @@
   window.addEventListener('focus',checkLocation);
 })();
 </script>
-<script src="app.js"></script>
+<script src="app.js?v=20261227-face-sales"></script>
 </body>
 </html>

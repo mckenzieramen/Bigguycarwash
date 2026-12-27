@@ -48,6 +48,101 @@ const save=()=>{cacheState(); if(window.BIGGUYS_CLOUD?.ready) window.BigGuysClou
 const LAST_CAPTURE_KEY="bigguys_last_face_capture";
 const CAPTURE_HOLD_MS=500;
 let attendanceCooldownUntil=0;
+let salesSession=null,salesExpiryTimer=null,salesSubmitBusy=false;
+let lastVerifiedAt=0;
+const SALES_RECOGNITION_MS=15000, SALES_FORM_MS=120000;
+function disableSalesAction(){lastVerifiedAt=0;$("enterSales").disabled=true;}
+function clearSalesSession(){
+ clearTimeout(salesExpiryTimer);salesExpiryTimer=null;salesSession=null;
+ const dialog=$("employeeSalesDialog");
+ if(dialog.open)dialog.close();
+ $("employeeSalesForm").reset();
+}
+function finishSalesSession(message){
+ clearSalesSession();clearAfterAttendance(message);
+}
+function salesFeedback(message,error=false){
+ const node=$("employeeSalesStatus");node.textContent=message;node.classList.toggle("cash-short",error);
+}
+function showSalesResult(message,error=false){
+ const result=document.createElement("div");result.className=error?"result late-result":"result success";result.textContent=message;
+ $("result").replaceChildren(result);
+}
+function pendingSaleKey(employeeId,date){return `bigguys_unconfirmed_sale:${employeeId}:${date}`;}
+function loadUnconfirmedSale(employeeId,date){
+ try{return JSON.parse(sessionStorage.getItem(pendingSaleKey(employeeId,date))||"null");}catch{return null;}
+}
+function rememberUnconfirmedSale(session){
+ try{sessionStorage.setItem(pendingSaleKey(session.employeeId,session.date),JSON.stringify({id:session.id,payload:session.payload}));}catch{}
+}
+function forgetUnconfirmedSale(session){
+ try{sessionStorage.removeItem(pendingSaleKey(session.employeeId,session.date));}catch{}
+}
+function openEmployeeSales(){
+ if(recordBusy||salesSession||!recognizedEmployee||!lastVerifiedAt||performance.now()-lastVerifiedAt>=SALES_RECOGNITION_MS||!window.__DTR_ACCESS_UNLOCKED__)return;
+ const employee=recognizedEmployee, date=today();
+ const id=crypto.randomUUID?crypto.randomUUID():`sale_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+ salesSession={id,employeeId:String(employee.id),date,siteId:employeeSiteId(employee,date),expiresAt:performance.now()+SALES_FORM_MS};
+ $("employeeSalesForm").reset();salesFeedback("");
+ const unconfirmed=loadUnconfirmedSale(salesSession.employeeId,date);
+ if(unconfirmed?.id&&unconfirmed.payload?.employeeId===salesSession.employeeId&&unconfirmed.payload?.date===date&&unconfirmed.payload?.siteId===salesSession.siteId){
+  salesSession.id=unconfirmed.id;salesSession.payload=unconfirmed.payload;
+  $("employeeSalesAmount").value=unconfirmed.payload.amount;
+  $("employeeSalesRemittance").value=unconfirmed.payload.remittance;
+  $("employeeSalesExpense").value=unconfirmed.payload.expense;
+  $("employeeSalesCategory").value=unconfirmed.payload.category;
+  salesFeedback("A previous submission was not confirmed. Retry the same details to avoid a duplicate.");
+ }
+ $("employeeSalesIdentity").textContent=`${employee.name} • ${employee.id}`;
+ $("employeeSalesDate").textContent=`${date} • ${employeeSiteName(employee,date)}`;
+ $("timeIn").disabled=true;$("timeOut").disabled=true;disableSalesAction();
+ if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}
+ $("employeeSalesDialog").showModal();
+ salesExpiryTimer=setTimeout(()=>{
+  if(salesSubmitBusy)return;
+  showSalesResult("Sales session expired. Scan your face again to enter sales.",true);
+  finishSalesSession("Scan your face again to continue.");
+ },SALES_FORM_MS);
+}
+async function submitEmployeeSales(event){
+ event.preventDefault();
+ if(salesSubmitBusy||!salesSession)return;
+ const session=salesSession, employee=(state.employees||[]).find(e=>String(e.id)===session.employeeId);
+ const amount=Number($("employeeSalesAmount").value),remittance=Number($("employeeSalesRemittance").value),expense=Number($("employeeSalesExpense").value);
+ const category=$("employeeSalesCategory").value;
+ if(![amount,remittance,expense].every(x=>Number.isFinite(x)&&x>=0&&x<100000000&&Math.abs(x*100-Math.round(x*100))<0.00001)||amount<=0||!["Carwash","Detailing"].includes(category)){salesFeedback("Enter valid amounts and a service category.",true);return;}
+ if(!employee||!window.__DTR_ACCESS_UNLOCKED__||session.date!==today()||performance.now()>=session.expiresAt||employeeSiteId(employee)!==session.siteId){
+  showSalesResult("Verification expired or schedule changed. Scan again.",true);finishSalesSession("Scan again to enter sales.");return;
+ }
+ salesSubmitBusy=true;
+ $("submitEmployeeSales").disabled=true;$("cancelEmployeeSales").disabled=true;
+ salesFeedback("Verifying location and submitting…");
+ try{
+  if(!await verifyEmployeeSite(employee)||salesSession!==session||!window.__DTR_ACCESS_UNLOCKED__||performance.now()>=session.expiresAt)throw new Error("Location or verification expired. Scan again at your assigned site.");
+  if(!window.BigGuysCloud?.submitFaceSale)throw new Error("Cloud connection unavailable. Sales were not submitted.");
+  // A submission is not a sale. The same ID is retained on retry so a lost
+  // acknowledgement cannot create a second request.
+  const submitted=session.payload||{employeeId:session.employeeId,date:session.date,time:timeNow(),siteId:session.siteId,amount,remittance,expense,category};
+  if(session.payload&&(amount!==submitted.amount||remittance!==submitted.remittance||expense!==submitted.expense||category!==submitted.category))throw new Error("Retry the original amounts to check whether the previous submission succeeded.");
+  session.payload=submitted;rememberUnconfirmedSale(session);
+  const receipt=await window.BigGuysCloud.submitFaceSale(session.id,submitted);
+  const status=receipt.status;forgetUnconfirmedSale(session);
+  if(salesSession!==session)return;
+  showSalesResult(status==="approved"?"✓ Sales already approved.":status==="rejected"?"Sales already rejected by admin.":"✓ Sales submitted — pending admin approval.",status==="rejected");
+  finishSalesSession("Sales submission saved. Ready for the next face scan.");
+ }catch(err){
+  console.warn("Face sales submission failed:",err);
+  if(salesSession===session){
+   salesFeedback(`Could not confirm submission: ${err?.message||err}. Retry with the same details.`,true);
+  }
+ }finally{
+  salesSubmitBusy=false;$("submitEmployeeSales").disabled=false;$("cancelEmployeeSales").disabled=false;
+ }
+}
+$("enterSales").onclick=openEmployeeSales;
+$("employeeSalesForm").onsubmit=submitEmployeeSales;
+$("cancelEmployeeSales").onclick=()=>{if(!salesSubmitBusy)finishSalesSession("Sales entry closed. Ready for the next scan.");};
+$("employeeSalesDialog").addEventListener("cancel",event=>{event.preventDefault();if(!salesSubmitBusy)finishSalesSession("Sales entry closed. Ready for the next scan.");});
 const today=()=>{const n=new Date();const y=n.getFullYear(),m=String(n.getMonth()+1).padStart(2,"0"),d=String(n.getDate()).padStart(2,"0");return `${y}-${m}-${d}`};
 const timeNow=()=>new Date().toTimeString().slice(0,8);
 const minutes=t=>{const [h,m]=t.split(":").map(Number);return h*60+m};
@@ -60,7 +155,7 @@ function startDtrClock(){clearInterval(window.bigGuysDtrClock);updateDtrClock();
 startDtrClock();
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)startDtrClock();});
 function setOval(status){const oval=$("ovalFrame");oval.classList.remove("oval-red","oval-green");oval.classList.add(status==="good"?"oval-green":"oval-red")}
-function resetRecognition(message="Place your face inside the oval."){recognizedEmployee=null;validSince=0;captureBusy=false;if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}$("cameraStatus").textContent=message;$("recognized").classList.add("hidden");$("timeIn").disabled=true;$("timeOut").disabled=true}
+function resetRecognition(message="Place your face inside the oval."){disableSalesAction();recognizedEmployee=null;validSince=0;captureBusy=false;if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}$("cameraStatus").textContent=message;$("recognized").classList.add("hidden");$("timeIn").disabled=true;$("timeOut").disabled=true}
 async function loadModels(){
  if(modelsReady)return true;
  if(typeof faceapi==="undefined"){$("cameraStatus").textContent="Face recognition library did not load. Refresh the page.";setOval("bad");return false}
@@ -69,6 +164,7 @@ async function loadModels(){
  $("cameraStatus").textContent="Face recognition model could not load. Check your internet connection and refresh.";setOval("bad");return false;
 }
 function stopDtrForLocation(){
+ clearSalesSession();disableSalesAction();
  try{if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}catch(e){}
  scanning=false;captureBusy=false;recognizedEmployee=null;validSince=0;
  if(window.BIGGUYS_DTR_STOP_LOCATION_WATCH)window.BIGGUYS_DTR_STOP_LOCATION_WATCH();
@@ -157,8 +253,11 @@ function updateAttendanceControls(employee){
 
 async function verifyFace(detection){
  const match=bestEmployee(detection.descriptor);
+ if(salesSession||salesSubmitBusy||recordBusy)return;
+ if(recognizedEmployee&&String(recognizedEmployee.id)!==String(match.employee?.id||""))resetRecognition("Verifying the next employee…");
  if(match.employee&&match.distance<=.60){
   const atAssignedSite=await verifyEmployeeSite(match.employee);
+  if(salesSession||salesSubmitBusy||recordBusy||!window.__DTR_ACCESS_UNLOCKED__)return;
   if(!atAssignedSite){
    const assignedName=employeeSiteName(match.employee);
    const currentId=window.__DTR_CURRENT_SITE_ID__;
@@ -175,28 +274,30 @@ async function verifyFace(detection){
   recognizedEmployee=match.employee;
   if(window.BIGGUYS_DTR_SET_ASSIGNED_SITE)window.BIGGUYS_DTR_SET_ASSIGNED_SITE(employeeSiteId(match.employee));
   nextRecognitionAt=performance.now()+2000;
+  lastVerifiedAt=performance.now();$("enterSales").disabled=false;
   saveFaceSnapshot(match.employee,detection);
   $("employeeName").textContent=match.employee.name;
   $("employeeId").textContent=match.employee.id;
   $("recognized").classList.remove("hidden");
   if(recognitionToastTimer) clearTimeout(recognitionToastTimer);
   recognitionToastTimer=setTimeout(()=>{
-    $("recognized").classList.add("hidden");
+    resetRecognition("Scan your face again to choose an action.");
     recognitionToastTimer=null;
-  },2000);
+  },SALES_RECOGNITION_MS);
   const current=updateAttendanceControls(match.employee);
   $("cameraStatus").textContent=current?.clockOut?`✓ ${match.employee.name} already completed TIME IN and TIME OUT today.`:current?.clockIn?`✓ ${match.employee.name} is already SIGNED IN — TIME OUT is available.`:`✓ ${match.employee.name} recognized — TIME IN is available.`;
   setOval("good");
   // A verified first face scan automatically records Time In once per day.
   // Existing Time Out remains manual to prevent accidental clock-outs.
   if(!current?.clockIn && !recordBusy && performance.now()>=attendanceCooldownUntil){
-   await record("in");
+   await record("in",{retainVerified:true});
   }
  }else{resetRecognition(match.employee?`Face detected, but match is not strong enough (${match.distance.toFixed(2)}). Look straight at the camera.`:"Face captured, but this employee is not enrolled.");setOval("bad")}
 }
 async function scanLoop(){
  if(scanning||!modelsReady)return;scanning=true;
  try{
+  if(salesSession||salesSubmitBusy||recordBusy)return;
   const video=$("camera");
   if(video.readyState<2){$("cameraStatus").textContent="Starting live face scan…";return}
   if(performance.now()<attendanceCooldownUntil){
@@ -232,6 +333,7 @@ async function scanLoop(){
  }finally{scanning=false;setTimeout(scanLoop,120)}
 }
 function clearAfterAttendance(message){
+ disableSalesAction();
  recognizedEmployee=null;
  validSince=0;
  captureBusy=false;
@@ -249,19 +351,22 @@ function speakAttendance(message){
   if("speechSynthesis" in window){window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(message);u.lang="en-US";u.rate=.92;u.pitch=1;window.speechSynthesis.speak(u);}
  }catch(e){console.warn("Voice confirmation unavailable:",e)}
 }
-async function record(type){
- if(recordBusy)return;
+async function record(type,{retainVerified=false}={}){
+ if(recordBusy||salesSession||salesSubmitBusy)return;
  if(!recognizedEmployee){$("result").innerHTML='<div class="result late-result">Face not recognized.</div>';return}
  const employee=recognizedEmployee;
+ const verificationAt=lastVerifiedAt;
  const date=today(), nowDate=new Date(), now=timeNow(), iso=nowDate.toISOString();
- if(!(await verifyEmployeeSite(employee))){
+ recordBusy=true;
+ $("timeIn").disabled=true; $("timeOut").disabled=true;disableSalesAction();
+ let siteOk=false;try{siteOk=await verifyEmployeeSite(employee);}catch(err){console.warn("Location verification failed:",err);}
+ if(!siteOk||!window.__DTR_ACCESS_UNLOCKED__){
+  recordBusy=false;
   $("result").innerHTML=`<div class="result late-result">LOCATION NOT AUTHORIZED<br><br>${employee.name} is assigned to ${employeeSiteName(employee)}.<br>Please move to the assigned site before recording attendance.</div>`;
   clearAfterAttendance("🔴 Wrong location — attendance is blocked for this employee.");
   return;
  }
  let attendance=findTodayAttendance(employee.id,date);
- recordBusy=true;
- $("timeIn").disabled=true; $("timeOut").disabled=true;
  try{
   if(type==="in"){
    if(attendance){
@@ -307,6 +412,15 @@ async function record(type){
   return;
  }
  recordBusy=false;
+ if(type==="in"&&retainVerified&&recognizedEmployee?.id===employee.id&&verificationAt&&performance.now()-verificationAt<SALES_RECOGNITION_MS&&window.__DTR_ACCESS_UNLOCKED__){
+  // Preserve a short verified action window after automatic Time In.
+  // Scanning still allows a different employee to replace this identity.
+  lastVerifiedAt=verificationAt;
+  $("enterSales").disabled=false;
+  updateAttendanceControls(employee);
+  $("cameraStatus").textContent="✓ Time In saved. Enter Sales, Time Out, or scan the next employee.";
+  return;
+ }
  clearAfterAttendance("🔴 Attendance saved — scanning for the next employee…");
 }
 $("timeIn").onclick=()=>record("in");$("timeOut").onclick=()=>record("out");async function handleRemoteDtrState(remote){
@@ -317,7 +431,14 @@ $("timeIn").onclick=()=>record("in");$("timeOut").onclick=()=>record("out");asyn
  // Firestore listeners deliver schedule/employee changes in near-real-time.
  // If the currently recognized employee's schedule changes, immediately
  // switch the live geofence to the new assigned site and re-check GPS.
- if(recognizedEmployee?.id){
+ if(salesSession){
+  const current=state.employees?.find(e=>String(e.id)===salesSession.employeeId);
+  if(!current||employeeSiteId(current)!==salesSession.siteId){
+   showSalesResult("Schedule changed. Scan again before entering sales.",true);
+   finishSalesSession("Schedule changed — scan again.");
+  }
+ }
+ if(recognizedEmployee?.id){ 
   const updated=(state.employees||[]).find(e=>String(e?.id)===String(recognizedEmployee.id));
   if(updated){
    recognizedEmployee=updated;

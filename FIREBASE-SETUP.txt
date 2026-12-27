@@ -58,3 +58,13 @@ ADMIN PROFILE SETUP
 - Required fields: email, name, role="admin", active=true
 - The Admin Dashboard now validates this Firestore profile after Firebase email/password sign-in.
 - The app no longer creates the Admin account automatically from the login page.
+
+
+FACE SCAN SALES APPROVALS
+Before enabling this workflow, publish the latest repository file
+firebase/firestore.rules (merge only the new sales submissions match if current
+production rules contain custom rules). Do not use the legacy rules sample above
+as the complete rules for the current scalable collections.
+Employees can create pending requests in bigguys_sales_submissions. Only admins
+can review or create official bigguys_sales records. Approval creates the sale and
+updates the request atomically. No existing records are migrated or deleted.

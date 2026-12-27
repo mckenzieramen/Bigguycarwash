@@ -18,3 +18,10 @@ No attendance, sales, payroll, employee, or face records are deleted or reset by
 - Existing regular payroll rates, minimums, sales, schedules, and employee records are retained. Historical months are previews, not retroactive automatic deductions.
 
 Run tests: `node --test tests/*.test.cjs`.
+
+## Face Scan → Employee Sales → Admin Approval
+- After verified Face Scan and assigned-site check, employees may select Enter Sales. Automatic Time In and manual Time Out still work as before. The entry is linked to the verified employee, the current day and assigned site; employees enter amount, remittance, expenses and service category.
+- The separate pending inbox is on the admin Overview, with a shortcut beside the live Face Scan sidebar. Only approved requests enter the existing Daily Sales Log; rejection records a status but no sale. Recent decisions remain visible; requests are not included in commission, payroll or reports until approved.
+- Approval uses one Firestore transaction with a deterministic sale ID per submission. Retrying the same request/decision does not add another official sales row. Different legitimate sales can be submitted separately.
+- **Required Firebase deployment:** publish the updated `firebase/firestore.rules` in the project's Firestore Rules tab (or merge its new `bigguys_sales_submissions` match into the active rules if they differ). Do not replace production-specific rules blindly. No existing data migration is necessary. Until published, the sales approval inbox will report permission errors; existing DTR and Sales continue independently.
+- The existing shared-kiosk face recognition and location verification are browser-side; the security rules enforce pending-only employee writes, receipt ownership, and admin-only approval. A shared anonymous kiosk session is not cryptographic proof of an employee's identity, so admin must verify the submitted employee and amounts. No new biometric storage is introduced.

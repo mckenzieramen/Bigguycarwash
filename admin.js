@@ -1185,6 +1185,86 @@ if($("empHireDate")){
  updateEmployeeIdPreview();
 }
 
+// Separate admin-only inbox; it never adds a pending submission to state.sales.
+let faceSubmissionRows=[],faceSubmissionUnsubscribe=null,faceSubmissionWatchGeneration=0;
+const faceApprovalBusy=new Set();
+let faceApprovalConnected=false,faceApprovalMessage="Connecting to sales submissions…";
+function faceApprovalElement(tag,text,className){
+ const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(className)el.className=className;return el;
+}
+function faceSubmittedMillis(row){
+ const ts=row.submittedAt;return ts?.toMillis?.()||0;
+}
+function renderFaceSalesApprovals(){
+ const list=$("faceApprovalList"),history=$("faceApprovalHistory"),status=$("faceApprovalStatus");
+ if(!list||!history||!status)return;
+ const pending=faceSubmissionRows.filter(r=>r.status==="pending").sort((a,b)=>faceSubmittedMillis(b)-faceSubmittedMillis(a));
+ $("faceApprovalCount").textContent=`${pending.length} pending`;
+ $("faceApprovalSideCount").textContent=`${pending.length} pending`;
+ status.textContent=faceApprovalMessage||(!pending.length?"No pending sales submissions.":"");
+ const buildRow=(row,review)=>{
+  const card=faceApprovalElement("article",undefined,"face-approval-row"),main=faceApprovalElement("div",undefined,"face-approval-main");
+  const employee=state.employees.find(e=>String(e.id)===String(row.employeeId));
+  main.append(faceApprovalElement("strong",employee?.name||row.employeeId));
+  main.append(faceApprovalElement("span",`${row.employeeId} • ${row.date} ${row.time} • ${siteLabel(row.siteId)}`,"muted"));
+  main.append(faceApprovalElement("span",`${row.category} · Remittance ${money(row.remittance)} · Expenses ${money(row.expense)}`,"muted"));
+  card.append(main,faceApprovalElement("strong",money(row.amount),"face-approval-amount"));
+  if(review){
+   const controls=faceApprovalElement("div",undefined,"face-approval-actions");
+   for(const [decision,label] of [["rejected","Reject"],["approved","Approve"]]){
+    const button=faceApprovalElement("button",label,decision==="approved"?"face-approve":"face-reject");
+    button.type="button";button.disabled=faceApprovalBusy.has(row.id)||!faceApprovalConnected;
+    button.onclick=()=>reviewFaceSale(row,decision);controls.append(button);
+   }
+   card.append(controls);
+  }else{
+   card.append(faceApprovalElement("span",row.status==="approved"?"Approved":"Rejected",`face-approval-state ${row.status}`));
+  }
+  return card;
+ };
+ list.replaceChildren(...pending.map(row=>buildRow(row,true)));
+ const reviewed=faceSubmissionRows.filter(r=>["approved","rejected"].includes(r.status)).sort((a,b)=>(b.reviewedAt?.toMillis?.()||0)-(a.reviewedAt?.toMillis?.()||0)).slice(0,20);
+ history.replaceChildren(...(reviewed.length?reviewed.map(row=>buildRow(row,false)):[faceApprovalElement("p","No reviewed submissions yet.","muted")]));
+}
+async function reviewFaceSale(row,decision){
+ if(!faceApprovalConnected||faceApprovalBusy.has(row.id)||!window.BigGuysCloud?.isAdmin())return;
+ const employee=state.employees.find(e=>String(e.id)===String(row.employeeId));
+ if(decision==="approved"&&!employee){faceApprovalMessage="The employee is no longer active. Reject or resolve this request.";renderFaceSalesApprovals();return;}
+ const similar=state.sales.some(s=>String(s.employeeId)===String(row.employeeId)&&s.date===row.date&&Number(s.amount)===Number(row.amount)&&s.category===row.category&&Number(s.remittance||0)===Number(row.remittance)&&Number(s.expense||0)===Number(row.expense));
+ const extra=decision==="approved"&&similar?"\n\nA matching sale already exists in the Daily Sales Log. Verify that this is a separate transaction before approving.":"";
+ if(!confirm(`${decision==="approved"?"Approve":"Reject"} ${money(row.amount)} for ${employee?.name||row.employeeId} on ${row.date}?${extra}`))return;
+ faceApprovalBusy.add(row.id);faceApprovalMessage="Saving decision…";renderFaceSalesApprovals();
+ try{
+  const result=await BigGuysCloud.decideSalesSubmission(row.id,decision);
+  faceSubmissionRows=faceSubmissionRows.map(r=>r.id===row.id?{...r,status:result.status}:r);
+  faceApprovalMessage=result.status==="approved"?"Approved — added to the employee’s Daily Sales Log.":"Rejected — no sale was recorded.";
+ }catch(err){
+  console.warn("Sales review failed:",err);faceApprovalMessage=`Decision could not be confirmed: ${err?.message||err}. Retry or wait for the live status.`;
+ }finally{faceApprovalBusy.delete(row.id);renderFaceSalesApprovals();}
+}
+function stopFaceSalesApprovals(){
+ faceSubmissionWatchGeneration++;faceSubmissionUnsubscribe?.();faceSubmissionUnsubscribe=null;
+ faceSubmissionRows=[];faceApprovalConnected=false;faceApprovalBusy.clear();faceApprovalMessage="Connecting to sales submissions…";renderFaceSalesApprovals();
+}
+async function startFaceSalesApprovals(){
+ stopFaceSalesApprovals();const generation=faceSubmissionWatchGeneration;
+ try{
+  const stop=await BigGuysCloud.watchSalesSubmissions(rows=>{
+   if(generation!==faceSubmissionWatchGeneration)return;
+   faceSubmissionRows=rows;faceApprovalConnected=true;
+   if(faceApprovalMessage==="Connecting to sales submissions…"||faceApprovalMessage.startsWith("Sales approvals unavailable"))faceApprovalMessage="";
+   renderFaceSalesApprovals();
+  },err=>{
+   if(generation!==faceSubmissionWatchGeneration)return;
+   faceApprovalConnected=false;faceApprovalMessage=`Sales approvals unavailable: ${err?.message||err}. Check the published Firestore rules and refresh.`;renderFaceSalesApprovals();
+  });
+  if(generation!==faceSubmissionWatchGeneration)stop();else faceSubmissionUnsubscribe=stop;
+ }catch(err){
+  if(generation!==faceSubmissionWatchGeneration)return;
+  faceApprovalConnected=false;faceApprovalMessage=`Sales approvals unavailable: ${err?.message||err}`;renderFaceSalesApprovals();
+ }
+}
+$("faceApprovalsShortcut")?.addEventListener("click",()=>{activateTab("overview");$("faceSalesApprovals")?.scrollIntoView({behavior:"smooth",block:"start"});});
 // Restore a valid Firebase admin session without interrupting the dashboard.
 function showAdminDashboard(){
  $("adminLogin").classList.add("hidden");
@@ -1194,8 +1274,9 @@ function showAdminDashboard(){
  refresh();startClock();
 }
 function startAdminCloudSync(){
+ void startFaceSalesApprovals();
  BigGuysCloud.init(state,remote=>{
-  const drafts=preserveScheduleDrafts();state=remote;state.scheduleDrafts=drafts;cacheState();scheduleModeInitialized=false;refresh();renderSchedules();
+  const drafts=preserveScheduleDrafts();state=remote;state.scheduleDrafts=drafts;cacheState();scheduleModeInitialized=false;refresh();renderFaceSalesApprovals();renderSchedules();
  },'admin').then(ok=>{if(ok)void ensureAutomaticAbsences();}).catch(err=>console.error("Background Firestore sync failed:",err));
 }
 async function restoreAdminSession(){
@@ -1224,6 +1305,7 @@ $("loginBtn").onclick=async()=>{
   }finally{$("loginBtn").disabled=false;}
 };
 $("logoutBtn").onclick=async()=>{
+  stopFaceSalesApprovals();
   try{sessionStorage.removeItem(FACE_SCAN_SESSION_KEY);}catch(e){}
   try{await BigGuysCloud.adminLogout();}catch(e){console.warn(e)}
   $("dashboard").classList.add("hidden");$("adminLogin").classList.remove("hidden");$("adminPassword").value="";document.body.classList.remove("logged-in");
@@ -1790,7 +1872,7 @@ function renderMonthlyEmployeeSales(date,mode){
 }
 function renderExpenseList(date){return;}
 function renderBusinessSummary(){
- const dates=reportDates();const all=state.sales;const expenses=dates.reduce((t,d)=>t+totalExpensesForDate(d),0);const payroll=dates.reduce((t,d)=>t+state.employees.reduce((z,e)=>z+(state.attendance.some(a=>a.date===d&&a.employeeId===e.id)?pay(e,d):0),0),0);const f={totalSale:sumSales(all),cash:dates.reduce((t,d)=>t+Number(state.dailyReports?.[d]?.cash||0),0),expenses,cashRemitted:dates.reduce((t,d)=>t+Number(state.dailyReports?.[d]?.cashRemitted||0),0),payroll};renderReportSummary(f,all);$("reportSalesBreakdown").innerHTML=breakdownHTML(Object.entries(all.reduce((o,s)=>{const k=s.category||(/detail/i.test(s.note||"")?'Detailing':/wax/i.test(s.note||"")?'Wax':/carwash|wash/i.test(s.note||"")?'Carwash':'Other');o[k]=(o[k]||0)+Number(s.amount||0);return o},{})).map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value));$("reportPaymentBreakdown").innerHTML=breakdownHTML(Object.entries(all.reduce((o,s)=>{const k=s.paymentMethod||'Cash';o[k]=(o[k]||0)+Number(s.amount||0);return o},{})).map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value));$("reportTableTitle").textContent='Business Summary';$("reportTableSubtitle").textContent='All available business records';$("reportOutput").innerHTML=table(dates.map(d=>{const x=dailyFinancials(d);return[d,money(x.totalSale),money(x.expenses),money(x.cashRemitted),x.hasRemitted&&x.short?money(x.short):'—',x.hasRemitted&&x.over?money(x.over):'—']}),["Date","Sales","Expenses","Remitted","Short","Over"]);renderExpenseList(date);}
+ const dates=reportDates();const all=state.sales;const expenses=dates.reduce((t,d)=>t+totalExpensesForDate(d),0);const payroll=dates.reduce((t,d)=>t+state.employees.reduce((z,e)=>z+(state.attendance.some(a=>a.date===d&&a.employeeId===e.id)?pay(e,d):0),0),0);const f={totalSale:sumSales(all),cash:dates.reduce((t,d)=>t+dailyFinancials(d).cash,0),expenses,cashRemitted:dates.reduce((t,d)=>t+dailyFinancials(d).cashRemitted,0),payroll};renderReportSummary(f,all);$("reportSalesBreakdown").innerHTML=breakdownHTML(Object.entries(all.reduce((o,s)=>{const k=s.category||(/detail/i.test(s.note||"")?'Detailing':/wax/i.test(s.note||"")?'Wax':/carwash|wash/i.test(s.note||"")?'Carwash':'Other');o[k]=(o[k]||0)+Number(s.amount||0);return o},{})).map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value));$("reportPaymentBreakdown").innerHTML=breakdownHTML(Object.entries(all.reduce((o,s)=>{const k=s.paymentMethod||'Cash';o[k]=(o[k]||0)+Number(s.amount||0);return o},{})).map(([label,value])=>({label,value})).sort((a,b)=>b.value-a.value));$("reportTableTitle").textContent='Business Summary';$("reportTableSubtitle").textContent='All available business records';$("reportOutput").innerHTML=table(dates.map(d=>{const x=dailyFinancials(d);return[d,money(x.totalSale),money(x.expenses),money(x.cashRemitted),x.hasRemitted&&x.short?money(x.short):'—',x.hasRemitted&&x.over?money(x.over):'—']}),["Date","Sales","Expenses","Remitted","Short","Over"]);renderExpenseList(date);}
 function renderEmployeeReport(){
  const rows=state.employees.map(e=>{const sales=sumSales(state.sales.filter(s=>String(s.employeeId)===String(e.id)));const days=state.attendance.filter(a=>String(a.employeeId)===String(e.id)).length;const commission=state.sales.filter(s=>String(s.employeeId)===String(e.id)).reduce((t,s)=>{const a=state.attendance.find(x=>x.employeeId===s.employeeId&&x.date===s.date);return t+(a&&isWorkedAttendance(a)?Number(s.amount||0)*effectiveCommissionRate(e,s.date,a.status):0)},0);return[e.id,e.name,money(sales),days,money(commission)]});$("reportSummaryCards").innerHTML=`<div class="report-summary-card report-blue"><span>Total Employees</span><b>${state.employees.length}</b></div><div class="report-summary-card report-green"><span>Employees With Sales</span><b>${new Set(state.sales.map(s=>String(s.employeeId))).size}</b></div><div class="report-summary-card report-purple"><span>Total Sales</span><b>${money(sumSales(state.sales))}</b></div><div class="report-summary-card report-gold"><span>Total Commission</span><b>${money(rows.reduce((t,r)=>t+Number(String(r[4]).replace(/[^0-9.-]/g,'')),0))}</b></div>`;$("reportSalesBreakdown").innerHTML='<p class="muted">Employee performance is calculated from actual sales and attendance.</p>';$("reportPaymentBreakdown").innerHTML='<p class="muted">Select a date/report period for payment breakdown.</p>';$("reportTableTitle").textContent='Employee Performance';$("reportTableSubtitle").textContent='Sales, attendance and commission';$("reportOutput").innerHTML=table(rows,["ID","Employee","Sales","Attendance Days","Commission"]);renderExpenseList($("reportDate")?.value||today());}
 let currentReportView = (() => {

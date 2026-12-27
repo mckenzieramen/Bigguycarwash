@@ -299,3 +299,30 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
   .benefit-table-scroll.table-scroll{max-height:none;overflow:visible;scrollbar-gutter:auto;}
   .benefit-table-scroll .table thead th{position:static;}
 }
+
+/* Face-scan sales: employee entry and admin review */
+.dtr-sales-button{width:100%;margin-top:10px;background:linear-gradient(135deg,#0878f5,#0757cb)}
+.dtr-sales-button:disabled{opacity:.46;cursor:not-allowed}
+.face-sales-dialog{box-sizing:border-box;width:min(440px,calc(100% - 28px));max-height:90dvh;overflow:auto;margin:auto;padding:24px;background:#0b192a;color:#eef8ff;border:1px solid #285578;border-radius:18px;box-shadow:0 24px 80px #0009;text-align:left}
+.face-sales-dialog::backdrop{background:rgba(2,9,17,.82);backdrop-filter:blur(4px)}
+.face-sales-dialog form{display:grid;gap:9px}.face-sales-dialog h2,.face-sales-dialog p{margin:0}
+.face-sales-dialog label{font-size:12px;color:#b8d0e6;font-weight:650;margin-top:3px}
+.face-sales-dialog input,.face-sales-dialog select{width:100%;min-width:0;box-sizing:border-box}
+.face-sales-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}.sale-secondary{background:#26384b}
+.face-sales-dialog button:disabled{opacity:.55}
+.face-approvals-card{margin:0 0 14px;scroll-margin-top:80px;min-width:0}
+.face-approvals-card .card-heading p{margin:4px 0 0}
+.face-approval-count,.face-approval-state{border-radius:999px;padding:5px 10px;white-space:nowrap;font-size:12px;font-weight:700;background:#4a391b;color:#ffd37d}
+.face-approval-list{max-height:430px;overflow-y:auto;overscroll-behavior:contain}
+.face-approval-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:13px 0;border-top:1px solid #23405b}
+.face-approval-main{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.face-approval-main .muted{font-size:12px}.face-approval-amount{font-size:16px;color:#eef8ff;white-space:nowrap}
+.face-approval-actions{display:flex;gap:6px;flex-wrap:wrap}.face-approval-actions button{font-size:12px;padding:8px 12px;box-shadow:none;border-radius:8px}
+.face-approval-actions button:disabled{opacity:.5;cursor:not-allowed}.face-approval-actions .face-approve{background:#13734d;color:white}.face-approval-actions .face-reject{background:#5b2534;color:#ffd2dc}
+.face-approval-history{margin-top:10px;border-top:1px solid #23405b;padding-top:10px}.face-approval-history summary{cursor:pointer;color:#a9c7e0;font-size:13px}
+.face-approval-history #faceApprovalHistory{max-height:400px;overflow:auto}
+.face-approval-state.approved{background:#153e31;color:#90f0c6}.face-approval-state.rejected{background:#482330;color:#ffb6c2}
+.face-approval-shortcut{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:12px;background:#0c2944;color:#d5eaff;padding:12px;border-radius:10px;font-size:12px;white-space:normal}
+.face-approval-shortcut strong{color:#ffd37d}
+@media(max-width:650px){.face-approval-row{grid-template-columns:minmax(0,1fr) auto;gap:9px}.face-approval-actions{grid-column:1/-1}.face-approval-actions button{flex:1}.face-approval-state{justify-self:end}.face-approvals-card .card-heading{align-items:flex-start}}
+@media print{.face-approvals-card,.face-approval-shortcut{display:none!important}}

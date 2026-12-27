@@ -7,7 +7,7 @@
   const cfg=window.BIGGUYS_FIREBASE_CONFIG||{};
   const configured=!!(cfg.apiKey&&cfg.authDomain&&cfg.projectId&&cfg.appId);
   let db=null,auth=null,readyPromise=null,unsubscribers=[];
-  const C={employees:'bigguys_employees',faces:'bigguys_faces',attendance:'bigguys_attendance',sales:'bigguys_sales',reports:'bigguys_reports'};
+  const C={employees:'bigguys_employees',faces:'bigguys_faces',attendance:'bigguys_attendance',sales:'bigguys_sales',reports:'bigguys_reports',submissions:'bigguys_sales_submissions'};
   const normalizeFaceRecord=value=>{
     if(!Array.isArray(value))return [];
     if(value.length&&value.every(x=>x&&typeof x==='object'&&!Array.isArray(x)&&Array.isArray(x.values)))return value.map(x=>x.values.map(Number));
@@ -304,6 +304,74 @@
     if(!ok)throw new Error('failed-precondition: Firestore did not confirm the saved face enrollment.');
     return readCloud();
   }
+  // DTR clients may create only pending requests. Financial records are
+  // created exclusively in the admin transaction below.
+  function validateFaceSale(data){
+    if(!data||typeof data.employeeId!=='string'||!data.employeeId||data.employeeId.includes('/')||
+       !/^\d{4}-\d{2}-\d{2}$/.test(data.date)||!/^\d{2}:\d{2}:\d{2}$/.test(data.time)||
+       !['site1','site2','site3'].includes(data.siteId)||!['Carwash','Detailing'].includes(data.category)||
+       ![data.amount,data.remittance,data.expense].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<100000000&&Math.abs(n*100-Math.round(n*100))<0.00001)||data.amount<=0)
+      throw new Error('Invalid sales submission.');
+    return {employeeId:data.employeeId,date:data.date,time:data.time,siteId:data.siteId,amount:data.amount,remittance:data.remittance,expense:data.expense,category:data.category};
+  }
+  function submissionRef(id){
+    if(typeof id!=='string'||!/^[A-Za-z0-9_-]{12,100}$/.test(id))throw new Error('Invalid submission ID.');
+    return db.doc(`${C.submissions}/${id}`);
+  }
+  async function submitFaceSale(id,data){
+    const payload=validateFaceSale(data);
+    await initFirebase();
+    const user=await ensureAuth('dtr');
+    const ref=submissionRef(id);
+    const record={...payload,status:'pending',submittedByUid:user.uid,submittedAt:firebase.firestore.FieldValue.serverTimestamp()};
+    try{
+      // Firestore rules allow create only; a retry cannot overwrite a
+      // submitted, approved or rejected request.
+      await ref.set(record);
+      return {id,status:'pending'};
+    }catch(error){
+      try{
+        const snap=await ref.get({source:'server'});
+        const old=snap.exists?snap.data():null;
+        if(old&&old.submittedByUid===user.uid&&Object.keys(payload).every(k=>old[k]===payload[k]))return {id,status:old.status};
+      }catch(readError){console.warn('Submission confirmation unavailable:',readError);}
+      throw error;
+    }
+  }
+  async function watchSalesSubmissions(onRows,onError){
+    await initFirebase();await ensureAuth('admin');
+    // Keep this separate from the core DTR/business listeners. Missing
+    // new rules must not block the existing attendance dashboard.
+    return db.collection(C.submissions).onSnapshot({includeMetadataChanges:true},snap=>{
+      if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+      onRows(snap.docs.map(doc=>({...doc.data(),id:doc.id})));
+    },onError);
+  }
+  async function decideSalesSubmission(id,decision){
+    if(!['approved','rejected'].includes(decision))throw new Error('Invalid approval decision.');
+    await initFirebase();const user=await ensureAuth('admin');
+    const requestRef=submissionRef(id),saleId=`face_${id}`,saleRef=db.doc(`${C.sales}/${saleId}`);
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(requestRef);
+      if(!snap.exists)throw new Error('Submission no longer exists.');
+      const request=snap.data()||{};
+      if(request.status!=='pending'){
+        if(request.status===decision)return {id,status:decision,saleId:request.saleId||''};
+        throw new Error('This submission has already been reviewed by another administrator.');
+      }
+      if(decision==='approved'){
+        const data=validateFaceSale(request);
+        const employee=await tx.get(db.doc(`${C.employees}/${data.employeeId}`));
+        const existingSale=await tx.get(saleRef);
+        if(!employee.exists)throw new Error('Employee no longer exists. Reject this submission instead.');
+        if(existingSale.exists)throw new Error('A sale with this submission ID already exists. Review the sales log.');
+        const sale={...data,id:saleId,createdAtISO:`${data.date}T${data.time}+08:00`,paymentMethod:'Cash',note:'',source:'face-scan',submissionId:id,updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+        tx.set(saleRef,sale);
+      }
+      tx.update(requestRef,{status:decision,reviewedByUid:user.uid,reviewedAt:firebase.firestore.FieldValue.serverTimestamp(),saleId:decision==='approved'?saleId:''});
+      return {id,status:decision,saleId:decision==='approved'?saleId:''};
+    });
+  }
   async function saveSale(sale){await initFirebase();if(!isAdmin())throw new Error('Admin authentication required.');if(!sale?.id)throw new Error('invalid-argument: sale ID is missing.');await db.doc(`${C.sales}/${sale.id}`).set({...sale,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});return readCloud();}
   async function saveAttendance(record,snapshot){
     if(!record?.date||record.date<ATTENDANCE_START_DATE)throw new Error('Attendance tracking starts November 3, 2026.');
@@ -412,5 +480,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();
