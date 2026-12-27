@@ -1204,21 +1204,36 @@ function renderFaceSalesApprovals(){
  const list=$("faceApprovalList"),history=$("faceApprovalHistory"),status=$("faceApprovalStatus");
  if(!list||!history||!status)return;
  const pending=faceSubmissionRows.filter(r=>r.status==="pending").sort((a,b)=>faceSubmittedMillis(b)-faceSubmittedMillis(a));
- $("faceApprovalCount").textContent=`${pending.length} pending`;
- $("faceApprovalSideCount").textContent=`${pending.length} pending`;
+ const unavailable=!faceApprovalConnected&&faceApprovalMessage.startsWith("Sales approvals unavailable");
+ const countLabel=faceApprovalConnected?`${pending.length} pending`:unavailable?"Unavailable":"Connecting…";
+ const countState=faceApprovalConnected?(pending.length?"pending":"clear"):unavailable?"error":"loading";
+ for(const id of ["faceApprovalCount","faceApprovalSideCount"]){
+  const count=$(id);count.textContent=countLabel;count.dataset.state=countState;
+ }
  status.textContent=faceApprovalMessage||(!pending.length?"No pending sales submissions.":"");
+ status.dataset.state=unavailable||faceApprovalMessage.startsWith("Decision could not be confirmed")||faceApprovalMessage.startsWith("The employee is no longer active")?"error":!faceApprovalConnected||faceApprovalMessage==="Saving decision…"?"loading":/^(Approved|Rejected) —/.test(faceApprovalMessage)?"success":!pending.length&&!faceApprovalMessage?"empty":"info";
+ const detail=(label,value)=>{
+  const group=faceApprovalElement("div",undefined,"face-approval-detail");
+  group.append(faceApprovalElement("span",label),faceApprovalElement("strong",value));return group;
+ };
  const buildRow=(row,review)=>{
   const card=faceApprovalElement("article",undefined,"face-approval-row"),main=faceApprovalElement("div",undefined,"face-approval-main");
   const employee=state.employees.find(e=>String(e.id)===String(row.employeeId));
-  main.append(faceApprovalElement("strong",employee?.name||row.employeeId));
-  main.append(faceApprovalElement("span",`${row.employeeId} • ${row.date} ${row.time} • ${siteLabel(row.siteId)}`,"muted"));
-  main.append(faceApprovalElement("span",`${row.category} · Remittance ${money(row.remittance)} · Expenses ${money(row.expense)}`,"muted"));
-  card.append(main,faceApprovalElement("strong",money(row.amount),"face-approval-amount"));
+  const employeeName=employee?.name||row.employeeId;
+  main.append(faceApprovalElement("strong",employeeName,"face-approval-name"));
+  main.append(faceApprovalElement("span",`${row.employeeId} · ${row.date} ${row.time}`,"face-approval-meta"));
+  main.append(faceApprovalElement("span",`${siteLabel(row.siteId)} · ${row.category}`,"face-approval-meta"));
+  const amount=faceApprovalElement("div",undefined,"face-approval-total");
+  amount.append(faceApprovalElement("span","Sales amount"),faceApprovalElement("strong",money(row.amount),"face-approval-amount"));
+  const details=faceApprovalElement("div",undefined,"face-approval-details");
+  details.append(detail("Remittance",money(row.remittance)),detail("Expenses",money(row.expense)));
+  card.append(main,amount,details);
   if(review){
    const controls=faceApprovalElement("div",undefined,"face-approval-actions");
    for(const [decision,label] of [["rejected","Reject"],["approved","Approve"]]){
     const button=faceApprovalElement("button",label,decision==="approved"?"face-approve":"face-reject");
     button.type="button";button.disabled=faceApprovalBusy.has(row.id)||!faceApprovalConnected;
+    button.setAttribute("aria-label",`${label} sale for ${employeeName} (${money(row.amount)})`);
     button.onclick=()=>reviewFaceSale(row,decision);controls.append(button);
    }
    card.append(controls);
@@ -1229,7 +1244,7 @@ function renderFaceSalesApprovals(){
  };
  list.replaceChildren(...pending.map(row=>buildRow(row,true)));
  const reviewed=faceSubmissionRows.filter(r=>["approved","rejected"].includes(r.status)).sort((a,b)=>(b.reviewedAt?.toMillis?.()||0)-(a.reviewedAt?.toMillis?.()||0)).slice(0,20);
- history.replaceChildren(...(reviewed.length?reviewed.map(row=>buildRow(row,false)):[faceApprovalElement("p","No reviewed submissions yet.","muted")]));
+ history.replaceChildren(...(reviewed.length?reviewed.map(row=>buildRow(row,false)):[faceApprovalElement("p","No reviewed submissions yet.","face-approval-history-empty")]));
 }
 async function reviewFaceSale(row,decision){
  if(!faceApprovalConnected||faceApprovalBusy.has(row.id)||!window.BigGuysCloud?.isAdmin())return;

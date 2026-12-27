@@ -310,21 +310,72 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .face-sales-dialog input,.face-sales-dialog select{width:100%;min-width:0;box-sizing:border-box}
 .face-sales-actions{display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:8px}.sale-secondary{background:#26384b}
 .face-sales-dialog button:disabled{opacity:.55}
-.face-approvals-card{margin:0 0 14px;scroll-margin-top:80px;min-width:0}
-.face-approvals-card .card-heading p{margin:4px 0 0}
-.face-approval-count,.face-approval-state{border-radius:999px;padding:5px 10px;white-space:nowrap;font-size:12px;font-weight:700;background:#4a391b;color:#ffd37d}
-.face-approval-list{max-height:430px;overflow-y:auto;overscroll-behavior:contain}
-.face-approval-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;padding:13px 0;border-top:1px solid #23405b}
+/* Sales approvals: self-contained dashboard panel with comfortable spacing. */
+.face-approvals-card{
+  margin:16px 0;scroll-margin-top:80px;min-width:0;padding:clamp(16px,2vw,24px);
+  background:linear-gradient(140deg,#102337 0%,#091827 48%,#07131f 100%);
+  border:1px solid #29465e;border-radius:16px;box-shadow:0 10px 30px #0004;
+  container-name:face-approvals;container-type:inline-size;
+}
+.face-approval-header{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.face-approval-title{flex:1 1 220px;min-width:0}
+.face-approval-title h2{margin:0;color:#f1f7ff;font-size:17px;font-weight:750;line-height:1.35}
+.face-approval-title p{margin:6px 0 0;color:#a9bfd3;font-size:12px;line-height:1.6}
+.face-approval-count,.face-approval-state{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;border:1px solid #5f4e2c;border-radius:999px;padding:7px 11px;white-space:nowrap;font-size:12px;font-weight:700;background:#392e1c;color:#ffda91;line-height:1.25}
+.face-approval-count::before,.face-approval-state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.face-approval-count[data-state="clear"],.face-approval-state.approved{background:#12392d;color:#8ce9be;border-color:#285d48}
+.face-approval-count[data-state="loading"]{background:#152e45;color:#acd8fa;border-color:#315777}
+.face-approval-count[data-state="error"],.face-approval-state.rejected{background:#39212e;color:#ffb5c4;border-color:#684052}
+.face-approval-status{margin:0 0 14px;padding:15px 16px;border:1px solid #29475e;border-radius:11px;background:#0b2032;color:#b8d3e8;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
+.face-approval-status:empty{display:none}
+.face-approval-status[data-state="empty"]{background:#0a1a28;border-style:dashed;color:#b7cde0;text-align:center;padding:24px 16px}
+.face-approval-status[data-state="error"]{background:#2a1b28;color:#ffc1ce;border-color:#64384a}
+.face-approval-status[data-state="success"]{background:#102e29;color:#a3ebcc;border-color:#2e584d}
+.face-approval-list,.face-approval-history #faceApprovalHistory{display:grid;gap:10px;max-height:420px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#375a76 transparent;padding:2px}
+.face-approval-list:empty{display:none}
+.face-approval-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 20px;align-items:start;padding:16px;border:1px solid #223e54;border-radius:12px;background:#0b1d2c}
 .face-approval-main{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
-.face-approval-main .muted{font-size:12px}.face-approval-amount{font-size:16px;color:#eef8ff;white-space:nowrap}
-.face-approval-actions{display:flex;gap:6px;flex-wrap:wrap}.face-approval-actions button{font-size:12px;padding:8px 12px;box-shadow:none;border-radius:8px}
-.face-approval-actions button:disabled{opacity:.5;cursor:not-allowed}.face-approval-actions .face-approve{background:#13734d;color:white}.face-approval-actions .face-reject{background:#5b2534;color:#ffd2dc}
-.face-approval-history{margin-top:10px;border-top:1px solid #23405b;padding-top:10px}.face-approval-history summary{cursor:pointer;color:#a9c7e0;font-size:13px}
-.face-approval-history #faceApprovalHistory{max-height:400px;overflow:auto}
-.face-approval-state.approved{background:#153e31;color:#90f0c6}.face-approval-state.rejected{background:#482330;color:#ffb6c2}
-.face-approval-shortcut{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:12px;background:#0c2944;color:#d5eaff;padding:12px;border-radius:10px;font-size:12px;white-space:normal}
+.face-approval-name{color:#edf6ff;font-size:14px;font-weight:750;line-height:1.4}
+.face-approval-meta{font-size:12px;line-height:1.45;color:#a6c1d7}
+.face-approval-total{display:grid;gap:5px;text-align:right;align-self:start;min-width:0}
+.face-approval-total span,.face-approval-detail span{font-size:11px;line-height:1.3;color:#9cb3ca}
+.face-approval-amount{font-size:19px;color:#eef8ff;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.face-approval-details{display:flex;flex-wrap:wrap;gap:10px 24px;align-self:center;min-width:0}
+.face-approval-detail{display:grid;gap:4px;min-width:0}
+.face-approval-detail strong{font-size:13px;color:#dfedfa;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.face-approval-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;align-self:end}
+.face-approval-actions button{min-height:40px;font-size:12px;font-weight:750;padding:10px 16px;box-shadow:none;border-radius:8px;border:1px solid transparent}
+.face-approval-actions button:disabled{opacity:.5;cursor:not-allowed}
+.face-approval-actions .face-approve{background:linear-gradient(135deg,#168755,#11653f);border-color:#339a6e;color:#fff}
+.face-approval-actions .face-approve:hover:not(:disabled){background:#1e9964}
+.face-approval-actions .face-reject{background:#261e2b;border-color:#684354;color:#ffc5cc}
+.face-approval-actions .face-reject:hover:not(:disabled){background:#432533}
+.face-approval-history{margin-top:16px;border-top:1px solid #284157;padding-top:14px}
+.face-approval-history summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;color:#c8def0;font-size:13px;font-weight:650;padding:12px 14px;border:1px solid #263e54;border-radius:9px;background:#0b1d2d}
+.face-approval-history summary::-webkit-details-marker{display:none}
+.face-approval-history summary::after{content:"";width:7px;height:7px;flex:none;border-right:2px solid #9cb9cf;border-bottom:2px solid #9cb9cf;transform:rotate(45deg);margin-right:3px}
+.face-approval-history[open] summary::after{transform:rotate(225deg)}
+.face-approval-history[open] #faceApprovalHistory{margin-top:12px}
+.face-approval-history-empty{font-size:12px;color:#a6bed3;margin:0;padding:13px 14px;line-height:1.5;border:1px solid #223e54;border-radius:9px;background:#0a1927}
+.face-approval-state{justify-self:end;align-self:end}
+.face-approvals-card :is(button,summary,[tabindex]):focus-visible,.face-approval-shortcut:focus-visible{outline:2px solid #83ccff;outline-offset:2px}
+.face-approval-shortcut{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;margin-top:16px;background:#0c2944;color:#d5eaff;border:1px solid #315777;padding:14px;border-radius:11px;font-size:12px;white-space:normal;text-align:left}
 .face-approval-shortcut strong{color:#ffd37d}
-@media(max-width:650px){.face-approval-row{grid-template-columns:minmax(0,1fr) auto;gap:9px}.face-approval-actions{grid-column:1/-1}.face-approval-actions button{flex:1}.face-approval-state{justify-self:end}.face-approvals-card .card-heading{align-items:flex-start}}
+.face-approval-shortcut strong[data-state="clear"]{color:#8ce9be}
+.face-approval-shortcut strong[data-state="loading"]{color:#acd8fa}
+.face-approval-shortcut strong[data-state="error"]{color:#ffb5c4}
+@container face-approvals (max-width:560px){
+  .face-approval-row{gap:12px;padding:13px}
+  .face-approval-details{grid-column:1/-1;padding-top:12px;border-top:1px solid #223e54}
+  .face-approval-actions{grid-column:1/-1;justify-content:stretch}
+  .face-approval-actions button{flex:1}
+  .face-approval-state{grid-column:1/-1;justify-self:start}
+}
+@container face-approvals (max-width:330px){
+  .face-approval-row{grid-template-columns:minmax(0,1fr)}
+  .face-approval-total{text-align:left}
+  .face-approval-amount{font-size:18px}
+}
 @media print{.face-approvals-card,.face-approval-shortcut{display:none!important}}
 
 /* Separate duty shift rosters; maintain existing mobile horizontal scrolling. */

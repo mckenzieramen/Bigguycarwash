@@ -75,3 +75,46 @@ test('pending manual cleanup does not disable Create Schedule or Save Schedule',
  resolveCleanup({employees:[{name:'Stale cleanup result'}]});await pending;
  assert.equal(ctx.scheduleCleanupInProgress,false);assert.equal(ctx.state.employees[0].name,'Newer save');
 });
+
+test('sales approval panel presents distinct loading, empty, disconnected and pending states',()=>{
+ class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.attributes={};this.textContent='';}
+  append(...children){this.children.push(...children)}
+  replaceChildren(...children){this.children=children}
+  setAttribute(key,value){this.attributes[key]=value}
+ }
+ const ids=['faceApprovalList','faceApprovalHistory','faceApprovalStatus','faceApprovalCount','faceApprovalSideCount'];
+ const nodes=Object.fromEntries(ids.map(id=>[id,new Element('div')]));
+ const clicked=[];
+ const ctx={document:{createElement:tag=>new Element(tag)},$:id=>nodes[id],
+  state:{employees:[{id:'E1',name:'Test Employee'}]},siteLabel:id=>'Site 1',money:n=>'₱'+n.toFixed(2),
+  reviewFaceSale:(row,decision)=>clicked.push([row.id,decision])};
+ const source=src.slice(src.indexOf('let faceSubmissionRows='),src.indexOf('async function reviewFaceSale('));
+ vm.runInNewContext(source+'\nrenderFaceSalesApprovals();',ctx);
+ assert.equal(nodes.faceApprovalCount.textContent,'Connecting…');
+ vm.runInNewContext('faceApprovalConnected=true;faceApprovalMessage="";renderFaceSalesApprovals();',ctx);
+ assert.equal(nodes.faceApprovalCount.textContent,'0 pending');assert.equal(nodes.faceApprovalStatus.dataset.state,'empty');
+ vm.runInNewContext(`faceSubmissionRows=[{id:'sale1',employeeId:'E1',date:'2026-12-27',time:'17:00:00',siteId:'site1',category:'Carwash',amount:1000,remittance:900,expense:100,status:'pending'},{id:'sale2',employeeId:'E1',date:'2026-12-27',time:'16:00:00',siteId:'site1',category:'Carwash',amount:500,remittance:500,expense:0,status:'approved'}];renderFaceSalesApprovals();`,ctx);
+ assert.equal(nodes.faceApprovalCount.textContent,'1 pending');
+ assert.equal(nodes.faceApprovalSideCount.textContent,'1 pending');
+ const row=nodes.faceApprovalList.children[0];
+ assert.equal(row.children[0].children[0].textContent,'Test Employee');
+ assert.equal(row.children[1].children[1].textContent,'₱1000.00');
+ assert.equal(row.children[2].children[0].children[1].textContent,'₱900.00');
+ assert.equal(row.children[2].children[1].children[1].textContent,'₱100.00');
+ const [reject,approve]=row.children[3].children;
+ assert.equal(reject.disabled,false);assert.equal(approve.disabled,false);
+ approve.onclick();assert.deepEqual(clicked,[['sale1','approved']]);
+ assert.equal(nodes.faceApprovalHistory.children[0].children[3].textContent,'Approved');
+ vm.runInNewContext('faceApprovalConnected=false;faceApprovalMessage="Sales approvals unavailable: permission-denied";renderFaceSalesApprovals();',ctx);
+ assert.equal(nodes.faceApprovalCount.textContent,'Unavailable');assert.equal(nodes.faceApprovalStatus.dataset.state,'error');
+ assert.ok(nodes.faceApprovalList.children[0].children[3].children.every(button=>button.disabled));
+});
+test('sales approval layout has dedicated spacing, bounded focusable lists, and container-based narrow layouts',()=>{
+ assert.match(html,/id="faceApprovalList"[^>]*role="region"[^>]*tabindex="0"/);
+ assert.match(html,/id="faceApprovalHistory"[^>]*role="region"[^>]*tabindex="0"/);
+ assert.match(css,/\.face-approvals-card\{[^}]*padding:clamp\(16px,2vw,24px\)/);
+ assert.match(css,/\.face-approval-list,\.face-approval-history #faceApprovalHistory\{[^}]*max-height:420px;overflow:auto/);
+ assert.match(css,/@container face-approvals \(max-width:560px\)/);
+ assert.match(css,/@container face-approvals \(max-width:330px\)/);
+});
