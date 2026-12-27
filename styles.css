@@ -387,3 +387,33 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .shift-roster-group .site-roster-card{min-width:0}
 .employee-duty-shift{color:#91c8ef;font-weight:700}
 @media(max-width:700px){.shift-roster-group{padding:7px;gap:8px}.shift-roster-heading{padding:10px}.shift-roster-heading h3{font-size:15px}.shift-roster-heading>span{font-size:10px}}
+
+/* Unified weekly roster and attendance: one header, one scrolling surface,
+   actual shift sections, and consistent columns on desktop and mobile. */
+.unified-roster-scroll,.unified-attendance-scroll{border:1px solid #29465d;border-radius:12px;background:#071827;max-height:65vh;overflow:auto;isolation:isolate;scrollbar-width:thin;scrollbar-color:#37576f #071523}
+.unified-roster-scroll:focus-visible,.unified-attendance-scroll:focus-visible{outline:2px solid #78b7ff;outline-offset:3px}
+.unified-roster-table{width:100%;min-width:1220px;border-collapse:separate;border-spacing:0;table-layout:fixed;color:#eaf4fb}
+.unified-roster-table th,.unified-roster-table td{border-right:1px solid #173149;border-bottom:1px solid #173149;text-align:left;vertical-align:middle}
+.unified-roster-table thead th,.unified-attendance-table thead th{position:sticky;top:0;z-index:4;background:#102a40;color:#e2eef8;padding:13px 10px;font-size:12px;font-weight:750;box-shadow:0 1px 0 #37576f}
+.unified-roster-table thead th:not(:first-child){text-align:center}
+.unified-roster-table thead small{display:block;margin-top:5px;color:#9ab7cb;font-size:10px;font-weight:500}
+.unified-roster-table .unified-roster-slot{position:sticky;left:0;z-index:2;width:126px;padding:8px 10px;font-size:11px;color:#b6cde0;background:#0a2032;font-weight:650;white-space:normal;box-shadow:1px 0 #29465d}
+.unified-roster-table thead .unified-roster-slot{z-index:6;background:#102a40}
+.unified-roster-table .site-roster-cell{padding:6px;background:#071827}
+.unified-roster-table .site-roster-cell.has-name{background:#102b40}
+.unified-roster-table .site-roster-select{min-width:0;width:100%;height:34px;font-size:12px;border-radius:6px}
+.unified-roster-table .site-roster-select:focus-visible{outline:2px solid #79bfff;outline-offset:1px}
+.unified-roster-table .unified-site-row th{padding:9px 12px;background:#0d2335;color:#b9d2e6;font-size:12px;font-weight:700}
+.unified-site-row a{margin-left:14px;color:#8ec9ff;font-size:11px;text-decoration:none}
+.unified-site-row a:hover{text-decoration:underline}
+.unified-group-row th{padding:14px 12px!important;text-align:left!important;border-top:2px solid #436780!important;border-bottom:1px solid #31546d!important;background:#163b56!important;color:#e9f6ff!important}
+.unified-group-row.group-late th{background:#30375a!important;border-top-color:#7774b4!important;border-bottom-color:#555a82!important}
+.unified-group-row.group-off th,.unified-group-row.group-unassigned th,.unified-group-row.group-legacy th{background:#263443!important;border-top-color:#64788a!important;border-bottom-color:#43576a!important}
+.unified-group-label{display:inline-block;font-size:14px;font-weight:800}
+.unified-group-count{display:inline-block;margin-left:12px;font-size:11px;font-weight:600;color:#d2dfea}
+.unified-attendance-table{border-collapse:separate!important;border-spacing:0!important}
+.unified-attendance-table .attendance-employee-row td{padding:11px 10px}
+.unified-attendance-table .unified-empty-row td{color:#9cb4c8;padding:11px 13px;background:#081b2c}
+@media(max-width:700px){.unified-roster-scroll,.unified-attendance-scroll{max-height:68dvh}.unified-roster-table{min-width:1110px}.unified-roster-table .unified-roster-slot{width:108px}.unified-group-row th{padding:11px 10px!important}.unified-group-label{font-size:13px}}
+.unified-site-row small{margin-left:12px;color:#8faec3;font-size:10px;font-weight:500}
+.unified-roster-table .unified-group-label,.unified-attendance-table .unified-group-label{position:sticky;left:12px;z-index:1}

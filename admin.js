@@ -285,12 +285,33 @@ function displayedAttendanceStatus(employee,date,record){
  if(!scheduledSiteId(employee,date))return "no schedule";
  return date>=today()?"pending":"absent";
 }
+// One attendance table with a shared header and real row groups. Historical
+// punch snapshots take precedence over a roster that may have been edited.
+function attendanceShiftGroups(employees,date){
+ const groups=[
+   {key:"early",label:window.BigGuysShifts.shifts["08:00"].label,entries:[]},
+   {key:"late",label:window.BigGuysShifts.shifts["09:00"].label,entries:[]},
+   {key:"off",label:"Day Off",entries:[]},
+   {key:"unassigned",label:"No schedule",entries:[]},
+   {key:"legacy",label:"Other recorded shifts",entries:[]}
+ ];
+ employees.forEach((employee,index)=>{
+   const record=attendanceForEmployeeDate(employee.id,date);
+   const label=employeeShiftLabel(employee,date,record);
+   const group=groups.find(g=>g.label===label)||(label==="OFF"?groups[2]:groups[4]);
+   group.entries.push({employee,record,index});
+ });
+ return groups.filter((g,i)=>i<2||g.entries.length);
+}
+function groupedAttendanceTable(groups,heads,renderRow){
+ return `<div class="table-scroll unified-attendance-scroll" tabindex="0" role="region" aria-label="Attendance by shift"><table class="table unified-attendance-table"><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead>${groups.map(group=>`<tbody class="attendance-shift-body"><tr class="unified-group-row group-${group.key}"><th colspan="${heads.length}" scope="rowgroup"><span class="unified-group-label">${group.label}</span><span class="unified-group-count">${group.entries.length} employee${group.entries.length===1?"":"s"}</span></th></tr>${group.entries.length?group.entries.map(entry=>`<tr class="attendance-employee-row" data-employee-index="${entry.index}">${renderRow(entry).map(c=>`<td>${c}</td>`).join("")}</tr>`).join(""):`<tr class="unified-empty-row"><td colspan="${heads.length}">No employees assigned to this shift.</td></tr>`}</tbody>`).join("")}</table></div>`;
+}
 function renderAttendanceAdmin(date){
  const target=date||today();
  if(target<ATTENDANCE_START_DATE){$("attendanceTable").innerHTML='<p class="muted">Attendance tracking starts November 3, 2026. No attendance or penalties apply before this date.</p>';return;}
  if($("attendanceDate") && $("attendanceDate").value!==target)$("attendanceDate").value=target;
- const rows=state.employees.map((e,i)=>{
-   const a=attendanceForEmployeeDate(e.id,target);
+ const groups=attendanceShiftGroups(state.employees,target);
+ const rowFor=({employee:e,record:a})=>{
    const off=isEmployeeOff(e,target);
    const sales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===target).reduce((t,x)=>t+Number(x.amount||0),0);
    const rate=isWorkedAttendance(a)?effectiveCommissionRate(e,target,a.status):0;
@@ -304,14 +325,15 @@ function renderAttendanceAdmin(date){
        action+=` <button type="button" class="small-action confirm-absence" data-id="${e.id}" data-date="${target}">CONFIRM ABSENCE</button>`;
    }
    return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
- });
- $("attendanceTable").innerHTML=table(rows,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"]);
+ };
+ $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
- $("attendanceTable").querySelectorAll("tbody tr").forEach((row,index)=>{
+ $("attendanceTable").querySelectorAll(".attendance-employee-row").forEach(row=>{
    const button=row.querySelector(".edit-clock-in");
    if(!button)return;
-   const employee=state.employees[index];
+   const employee=state.employees[Number(row.dataset.employeeIndex)];
+   if(!employee)return;
    const record=attendanceForEmployeeDate(employee.id,target);
    button.onclick=()=>openAdminTimeEditor(employee,record);
    if(record.clockInEditReason){
@@ -993,7 +1015,6 @@ function renderScheduleRoster(){
  const selectedDate=$("scheduleWeekOf")?.value||state.scheduleWeekOf||today();
  const weekOf=mondayOfWeek(selectedDate);
  const days=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
- const dayColors={Monday:"mon",Tuesday:"tue",Wednesday:"wed",Thursday:"thu",Friday:"fri",Saturday:"sat",Sunday:"sun"};
  const siteOrder=["site1","site2","site3","off"];
  const rowLimits={site1:10,site2:5,site3:5,off:5};
  const escapeHtml=v=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[ch]));
@@ -1026,21 +1047,17 @@ function renderScheduleRoster(){
    return Array.from({length:count},(_,rowIndex)=>{
      const cells=days.map(day=>{
        const selected=employeeAt(siteId,shiftId,day,rowIndex);
-       return `<div class="site-roster-cell ${selected?"has-name":"empty"}"><select class="site-roster-select" data-roster-site="${siteId}" data-roster-shift="${shiftId}" data-roster-day="${day}" data-roster-row="${rowIndex}" aria-label="${escapeHtml(siteId)} ${escapeHtml(shiftId==="off"?"Day Off":window.BigGuysShifts.shifts[shiftId].label)} ${escapeHtml(day)} employee">${employeeOptions(selected)}</select></div>`;
+       return `<td class="site-roster-cell ${selected?"has-name":"empty"}"><select class="site-roster-select" data-roster-site="${siteId}" data-roster-shift="${shiftId}" data-roster-day="${day}" data-roster-row="${rowIndex}" aria-label="${escapeHtml(siteId)} ${escapeHtml(shiftId==="off"?"Day Off":window.BigGuysShifts.shifts[shiftId].label)} ${escapeHtml(day)} employee">${employeeOptions(selected)}</select></td>`;
      }).join("");
-     return `<div class="site-roster-row"><div class="site-roster-num">${rowIndex+1}</div>${cells}</div>`;
+     return `<tr class="unified-roster-entry"><th class="unified-roster-slot" scope="row">${escapeHtml(siteId==="off"?"Off":DTR_SITES[siteId].name.split(" - ")[0])} · ${rowIndex+1}</th>${cells}</tr>`;
    }).join("");
  };
- const makeCard=(siteId,shiftId,title,subtitle,badge,maxRows)=>{
+ const makeSiteRows=(siteId,shiftId,title,maxRows)=>{
    const mapUrl=siteId==="site1"?"https://www.google.com/maps/@14.118861,122.950854,16z":siteId==="site3"?"https://www.google.com/maps/search/?api=1&query=14.091396%2C122.946775":"";
-   const safeSubtitle=mapUrl?`${subtitle} <a href="${mapUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;color:#78b7ff;font-weight:700;text-decoration:none">VIEW ${siteId==="site3"?"SITE 3 LOCATION":"SITE 1 MAP"} ↗</a>`:subtitle;
-   return `<div class="site-roster-card ${siteId==="off"?"dayoff-roster-card":""}">
-   <div class="site-roster-title"><div><strong>${title}</strong><small>${safeSubtitle}</small></div><span class="site-roster-badge">${badge}</span></div>
-   <div class="site-roster-scroll"><div class="site-roster-grid">
-     <div class="site-roster-header"><div class="site-roster-corner">#</div>${days.map((d,i)=>`<div class="site-roster-day ${dayColors[d]}">${d.toUpperCase()}<small>${prettyScheduleDate(addDaysISO(weekOf,i))}</small></div>`).join("")}</div>
-     ${buildRows(siteId,shiftId,maxRows)}
-   </div></div>
- </div>`;
+   const mapLink=mapUrl?`<a href="${mapUrl}" target="_blank" rel="noopener noreferrer">View map ↗</a>`:"";
+   const site=DTR_SITES[siteId];
+   const coords=Number.isFinite(site.lat)&&Number.isFinite(site.lng)?`<small>${site.lat}, ${site.lng}</small>`:"";
+   return `<tr class="unified-site-row"><th colspan="8" scope="row"><span>${escapeHtml(title)}</span>${coords}${mapLink}</th></tr>${buildRows(siteId,shiftId,maxRows)}`;
  };
  if(!showRoster){
    root.innerHTML='<div class="schedule-editor-empty"><strong>No schedule loaded.</strong><span>Choose a saved week above and click EDIT to load it here.</span></div>';
@@ -1048,13 +1065,12 @@ function renderScheduleRoster(){
    if(summary)summary.innerHTML=`<strong>Schedule week:</strong><span>${prettyScheduleDate(weekOf)} – ${prettyScheduleDate(addDaysISO(weekOf,6))}</span>`;
    return;
  }
- const markup=Object.values(window.BigGuysShifts.shifts).map((shift,i)=>{
-   const cards=siteOrder.filter(id=>id!=="off").map(siteId=>{
-     const site=DTR_SITES[siteId];
-     return makeCard(siteId,shift.id,site.name,`${site.lat}, ${site.lng}`,shift.label,rowLimits[siteId]);
-   }).join("");
-   return `<section class="shift-roster-group" aria-label="Shift ${i+1}"><div class="shift-roster-heading"><div><small>SHIFT ${i+1}</small><h3>${shift.label}</h3></div><span>Weekly site assignments</span></div>${cards}</section>`;
- }).join("")+makeCard("off","off","Day Off","Employees not scheduled / OFF","OFF",rowLimits.off);
+ const header=`<thead><tr><th class="unified-roster-slot" scope="col">Site / slot</th>${days.map((day,i)=>`<th scope="col"><span>${day}</span><small>${prettyScheduleDate(addDaysISO(weekOf,i))}</small></th>`).join("")}</tr></thead>`;
+ const sections=Object.values(window.BigGuysShifts.shifts).map((shift,i)=>{
+   const siteRows=siteOrder.filter(id=>id!=="off").map(siteId=>makeSiteRows(siteId,shift.id,DTR_SITES[siteId].name,rowLimits[siteId])).join("");
+   return `<tbody aria-label="Shift ${i+1}"><tr class="unified-group-row group-${i===0?"early":"late"}"><th colspan="8" scope="rowgroup"><span class="unified-group-label">${shift.label}</span><span class="unified-group-count">Shift ${i+1}</span></th></tr>${siteRows}</tbody>`;
+ }).join("")+`<tbody aria-label="Day Off"><tr class="unified-group-row group-off"><th colspan="8" scope="rowgroup"><span class="unified-group-label">Day Off</span></th></tr>${buildRows("off","off",rowLimits.off)}</tbody>`;
+ const markup=`<div class="table-scroll unified-roster-scroll" tabindex="0" role="region" aria-label="Weekly schedule, both shifts"><table class="unified-roster-table" aria-label="Weekly site schedule">${header}${sections}</table></div>`;
  if(root.dataset.rosterContext===context && root.dataset.rosterMarkup===markup && root.querySelector('.site-roster-select'))return;
  root.dataset.rosterContext=context;
  root.dataset.rosterMarkup=markup;
@@ -1083,19 +1099,20 @@ function scrollContainerKey(el,i=0){
 function getHorizontalScrollContainers(){
  const seen=new Set(),out=[];
  ['.table-scroll','.dtr-table-wrap','.report-box','.sales-period-table','#employeeTable'].forEach(sel=>document.querySelectorAll(sel).forEach(el=>{
-   if(seen.has(el)||el.classList.contains("benefit-table-scroll")||el.scrollWidth<=el.clientWidth)return;
+   const unified=el.classList.contains("unified-roster-scroll")||el.classList.contains("unified-attendance-scroll");
+   if(seen.has(el)||el.classList.contains("benefit-table-scroll")||(el.scrollWidth<=el.clientWidth&&(!unified||el.scrollHeight<=el.clientHeight)))return;
    seen.add(el);out.push(el);
  }));
  return out;
 }
 function preserveTableScrollPositions(){
  const positions={};
- getHorizontalScrollContainers().forEach((el,i)=>{const key=scrollContainerKey(el,i);el.dataset.scrollKey=key;positions[key]=el.scrollLeft;});
+ getHorizontalScrollContainers().forEach((el,i)=>{const key=scrollContainerKey(el,i);el.dataset.scrollKey=key;positions[key]={left:el.scrollLeft,top:el.scrollTop};});
  return positions;
 }
 function restoreTableScrollPositions(positions){
  if(!positions)return;
- const restore=()=>getHorizontalScrollContainers().forEach((el,i)=>{const key=scrollContainerKey(el,i);if(Object.prototype.hasOwnProperty.call(positions,key)){const x=positions[key];el.scrollLeft=x;requestAnimationFrame(()=>{el.scrollLeft=x;});}});
+ const restore=()=>getHorizontalScrollContainers().forEach((el,i)=>{const key=scrollContainerKey(el,i);if(Object.prototype.hasOwnProperty.call(positions,key)){const {left,top}=positions[key];el.scrollLeft=left;el.scrollTop=top;requestAnimationFrame(()=>{el.scrollLeft=left;el.scrollTop=top;});}});
  restore();requestAnimationFrame(restore);setTimeout(restore,60);
 }
 function bindHorizontalScrollPersistence(){
@@ -1129,8 +1146,8 @@ function refresh(){
  if($("carsWashed"))$("carsWashed").textContent=ds.filter(x=>String(x.category||"").toLowerCase()==="carwash"||(!x.category&&/carwash|wash/i.test(x.note||""))).length;
  if($("employeeTotal"))$("employeeTotal").textContent=state.employees.length;
  if($("payrollTotal"))$("payrollTotal").textContent=money(state.employees.reduce((t,e)=>t+pay(e,d),0));
- const attendanceRows=state.employees.map((e,i)=>{const a=attendanceForEmployeeDate(e.id,d);const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,e.type,employeeShiftLabel(e,d,a),a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
- $("overviewAttendance").innerHTML=table(attendanceRows,["#","Employee","Type","Shift","Clock In","Status","Sales","Commission","Daily Pay"]);
+ const attendanceGroups=attendanceShiftGroups(state.employees,d);
+ $("overviewAttendance").innerHTML=groupedAttendanceTable(attendanceGroups,["#","Employee","Type","Shift","Clock In","Status","Sales","Commission","Daily Pay"],({employee:e,record:a,index:i})=>{const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,e.type,employeeShiftLabel(e,d,a),a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
  renderAttendanceAdmin(attendanceDateValue());
  $("employeeTable").innerHTML=table(state.employees.map(e=>[e.id,e.name,e.type,window.BigGuysShifts.defaultShift(e).label,employeeShiftLabel(e,d,attendanceForEmployeeDate(e.id,d)),scheduledSiteName(e,d),money(baseRate(e.type)),state.faces[e.id]?"Enrolled":"Not enrolled",`<button type="button" class="edit-regular-start">EDIT SHIFT</button> <button class="history-employee" data-id="${e.id}">HISTORY</button> <button class="face-employee" data-id="${e.id}">FACE</button> <button class="delete-employee" data-id="${e.id}">DELETE</button>`]),["ID","Name","Type","Default shift","Today's shift","Today's Site","Base/Day","Face","Action"]);
  $("employeeTable").querySelectorAll(".edit-regular-start").forEach((button,index)=>{

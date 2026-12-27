@@ -36,13 +36,13 @@ test('normalization preserves site fields, freezes each work shift and validates
  assert.throws(()=>shifts.normalizeWeek(emp,{Monday:'fake'}),/Invalid scheduled site/);
  assert.equal(shifts.assignmentForDate({start:'07:00',weeklySchedule:{Monday:'site1'}},date).shift.id,'08:00');
 });
-test('admin renders two independent groups with one shared day-off roster and never exposes shift selector on kiosk',()=>{
+test('admin renders one table with two shift groups and one shared day-off group and never exposes shift selector on kiosk',()=>{
  const admin=read('admin.js'),html=read('admin.html'),kiosk=read('index.html'),app=read('app.js');
  assert.match(html,/<select id="empStart" required><option value="08:00">8:00 AM – 6:00 PM<\/option><option value="09:00">9:00 AM – 7:00 PM/);
  assert.match(html,/Full Time — ₱250\/day/);
  assert.match(admin,/Object\.values\(window\.BigGuysShifts\.shifts\)\.map\(\(shift,i\)/);
  assert.match(admin,/data-roster-shift="\$\{shiftId\}"/);
- assert.match(admin,/makeCard\("off","off","Day Off"/);
+ assert.match(admin,/buildRows\("off","off",rowLimits.off\)/);
  assert.match(admin,/A person can only be scheduled once per day/);
  assert.match(kiosk,/id="employeeDutyShift"/);
  assert.doesNotMatch(kiosk,/<select[^>]+(?:shift|Shift)/);
@@ -88,6 +88,11 @@ test('saved roster renders existing site/shift selections in correct group; old 
  scheduleForEmployee:(e,w)=>shifts.normalizeWeek(e,e.weeklySchedules?.[w]||{}),scheduleDraftForWeek:()=>({}),draftAssignmentsForWeek:()=>({e1:{Monday:'site1'}}),
  DTR_SITES:{site1:{name:'Site 1'},site2:{name:'Site 2'},site3:{name:'Site 3'}},employeeOptions:selected=>'<option value="'+selected+'">'+selected+'</option>',normalizeRosterDuplicates(){}};
  vm.runInNewContext(admin.slice(admin.indexOf('function renderScheduleRoster('),admin.indexOf('function scrollContainerKey(')),ctx);ctx.renderScheduleRoster();
+ assert.equal((root.innerHTML.match(/<table\b/g)||[]).length,1);
+ assert.equal((root.innerHTML.match(/<thead>/g)||[]).length,1);
+ assert.equal((root.innerHTML.match(/<tbody\b/g)||[]).length,3);
+ assert.equal((root.innerHTML.match(/unified-roster-scroll/g)||[]).length,1);
+ assert.ok(root.innerHTML.indexOf('8:00 AM – 6:00 PM')<root.innerHTML.indexOf('9:00 AM – 7:00 PM'));
  assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="09:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
  assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="08:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e2">/);
  assert.match(root.innerHTML,/data-roster-site="site2" data-roster-shift="08:00" data-roster-day="Tuesday" data-roster-row="0"[^>]*><option value="e1">/);
@@ -96,4 +101,29 @@ test('saved roster renders existing site/shift selections in correct group; old 
  ctx.renderScheduleRoster();
  assert.match(root.innerHTML,/data-roster-site="site1" data-roster-shift="08:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
  assert.doesNotMatch(root.innerHTML,/data-roster-site="site1" data-roster-shift="09:00" data-roster-day="Monday" data-roster-row="0"[^>]*><option value="e1">/);
+});
+
+test('one attendance table groups actual daily assignments and preserves recorded and unassigned employees',()=>{
+ const admin=read('admin.js');
+ const employees=[
+  {id:'a',name:'Rotating',start:'08:00',weeklySchedules:{[week]:{Monday:'site1',MondayShift:'09:00'}}},
+  {id:'b',name:'Historical',start:'09:00',weeklySchedules:{[week]:{Monday:'site1',MondayShift:'09:00'}}},
+  {id:'c',name:'Off',weeklySchedules:{[week]:{Monday:'off'}}},
+  {id:'d',name:'Blank'},
+  {id:'e',name:'Legacy',weeklySchedules:{[week]:{Monday:'site2'}}}
+ ];
+ const records={b:{clockIn:'08:01',scheduledStart:'08:00',scheduledEnd:'18:00'},e:{clockIn:'07:01',scheduledStart:'07:00'}};
+ const ctx={window:{BigGuysShifts:shifts},attendanceForEmployeeDate:id=>records[id]||null,employeeShiftLabel:shifts.scheduleLabel};
+ vm.runInNewContext(admin.slice(admin.indexOf('function attendanceShiftGroups('),admin.indexOf('function renderAttendanceAdmin(')),ctx);
+ const groups=ctx.attendanceShiftGroups(employees,date);
+ assert.equal(JSON.stringify(groups.map(g=>[g.key,g.entries.map(e=>e.employee.id)])),JSON.stringify([['early',['b']],['late',['a']],['off',['c']],['unassigned',['d']],['legacy',['e']]]));
+ const html=ctx.groupedAttendanceTable(groups,['Employee','Shift'],({employee,index})=>[employee.name,index]);
+ assert.equal((html.match(/<table\b/g)||[]).length,1);
+ assert.equal((html.match(/<thead>/g)||[]).length,1);
+ assert.equal((html.match(/class="attendance-employee-row"/g)||[]).length,5);
+ assert.match(html,/data-employee-index="1"><td>Historical/);
+ assert.match(html,/data-employee-index="0"><td>Rotating/);
+ assert.match(html,/Other recorded shifts/);
+ const empty=ctx.groupedAttendanceTable(ctx.attendanceShiftGroups([],date),['Employee'],()=>[]);
+ assert.equal((empty.match(/No employees assigned to this shift/g)||[]).length,2);
 });
