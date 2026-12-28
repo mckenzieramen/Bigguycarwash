@@ -609,3 +609,42 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 @media(prefers-reduced-motion:reduce){.equipment-status-control{transition:none}}
 .equipment-dialog-progress{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;background:#091e29;border:1px solid #365467;border-radius:9px;color:#a5c2d5;font-size:12px}
 .equipment-dialog-progress strong{color:#a0e8c0;font-size:15px}.equipment-dialog-progress .progress-flagged{color:#ffc4ac;font-weight:700}
+
+
+/* Daily equipment dialog: stable header/footer and a single scrollable body. */
+.daily-equipment-dialog{width:min(480px,calc(100% - 24px));padding:0;overflow:hidden;max-height:calc(100dvh - 24px);border-radius:18px}
+.daily-equipment-dialog>form{display:flex;flex-direction:column;max-height:calc(100dvh - 26px);min-height:0;margin:0}
+.daily-equipment-dialog .equipment-dialog-head{flex:none;margin:0;padding:18px 20px 15px;align-items:center;border-bottom:1px solid #294153;gap:12px}
+.daily-equipment-dialog .equipment-dialog-head>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.daily-equipment-dialog .equipment-dialog-head h2{font-size:20px;line-height:1.3;margin:0 0 4px;outline:none}
+.daily-equipment-dialog .equipment-dialog-head p{font-size:12px;line-height:1.5;color:#a3b9ca}
+.daily-equipment-dialog .equipment-close{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;min-width:44px;padding:0;color:#c9dce9;background:#152c3d;border:1px solid #365269;border-radius:11px;box-shadow:none}
+.daily-equipment-dialog .equipment-close svg{display:block;width:20px;height:20px;pointer-events:none}
+.daily-equipment-dialog .equipment-close:hover:not(:disabled){background:#244359;color:#fff;border-color:#6b9cc1}
+.daily-equipment-dialog .equipment-dialog-body{min-height:0;flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px 18px;scrollbar-width:thin}
+.daily-equipment-dialog .equipment-dialog-note{margin:0 0 12px;line-height:1.5;font-size:13px}
+.daily-equipment-dialog .equipment-dialog-progress{margin:0 0 12px}
+.daily-equipment-dialog .equipment-item-list{gap:7px}
+.daily-equipment-dialog .equipment-daily-item{min-height:54px;padding:5px 12px;gap:10px;border-radius:11px}
+.daily-equipment-dialog .equipment-item-check{min-height:44px;color:#e3edf5;gap:10px}
+.daily-equipment-dialog .equipment-item-check input[type="checkbox"]{appearance:none;display:grid;place-content:center;flex:none;width:22px;height:22px;min-width:22px;padding:0;margin:0;border:1.5px solid #54728a;border-radius:6px;background:#152c3d;color:#071523;box-shadow:none}
+.daily-equipment-dialog .equipment-item-check input[type="checkbox"]:checked{background:#ffb591;border-color:#ffb591}
+.daily-equipment-dialog .equipment-item-check input[type="checkbox"]:checked::after{content:"";width:6px;height:11px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.daily-equipment-dialog .equipment-item-check input[type="checkbox"]:focus-visible{outline:2px solid #80b9ff;outline-offset:3px}
+.daily-equipment-dialog .equipment-item-check input:disabled{opacity:.65;cursor:wait}
+.daily-equipment-dialog .equipment-clear-state{font-size:12px;font-weight:600;color:#9fc7b6;white-space:nowrap;padding:5px 8px;background:#142c2a;border:1px solid #285145;border-radius:6px}
+.daily-equipment-dialog .equipment-daily-item:not(.flagged) select,.daily-equipment-dialog .equipment-daily-item.flagged .equipment-clear-state{display:none}
+.daily-equipment-dialog .equipment-daily-item select{width:114px;min-width:0;max-width:42%;height:40px;padding:6px 8px}
+.daily-equipment-dialog .equipment-dialog-actions{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:10px;border-top:1px solid #294153;padding:14px 20px;margin:0;background:#0f2333}
+.daily-equipment-dialog .equipment-dialog-actions button{min-height:44px;margin:0;padding:10px 16px;font-size:14px;line-height:1.2}
+@media(max-width:500px){
+ .daily-equipment-dialog{width:calc(100% - 16px);border-radius:16px}
+ .daily-equipment-dialog .equipment-dialog-head{padding:14px 14px 12px}
+ .daily-equipment-dialog .equipment-dialog-head h2{font-size:18px}
+ .daily-equipment-dialog .equipment-dialog-body{padding:12px 14px}
+ .daily-equipment-dialog .equipment-daily-item{padding:5px 9px;gap:8px}
+ .daily-equipment-dialog .equipment-item-check{gap:8px}
+ .daily-equipment-dialog .equipment-daily-item select{font-size:16px;max-width:44%;width:115px;padding:5px 4px}
+ .daily-equipment-dialog .equipment-dialog-actions{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);padding:12px 14px}
+ .daily-equipment-dialog .equipment-dialog-actions button{padding:10px 6px;font-size:13px}
+}
