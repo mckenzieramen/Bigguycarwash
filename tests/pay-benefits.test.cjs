@@ -133,3 +133,17 @@ test('equipment updates use an admin transaction, validate statuses and avoid du
  anonymous=true;await assert.rejects(api.saveEquipmentChecklist('e1','2026-12',{towel:'complete'},{towel:'missing'}),/Admin authentication/);
  assert.equal(writes,2);
 });
+
+test('attendance shows the same monthly equipment marks and opens the shared checklist for selected date',()=>{
+ const {ctx,employee}=setup();
+ employee.equipmentChecks={'2026-12':{chamois:'lost',towel:'missing'},'2026-11':{chamois:'complete'}};
+ const cell=ctx.equipmentSummary(employee,'2026-12',true);
+ assert.match(cell,/attendance-equipment-cell/);
+ assert.match(cell,/Chamois · lost/);assert.match(cell,/Towel · missing/);assert.match(cell,/Mark equipment/);
+ assert.doesNotMatch(ctx.equipmentSummary(employee,'2026-11',true),/Chamois · lost/);
+ assert.match(ctx.equipmentSummary(employee,'2027-01',true),/disabled/);
+ assert.match(src,/equipmentSummary\(e,target\.slice\(0,7\),true\)/);
+ assert.match(src,/openEquipmentChecklist\(btn\.dataset\.employeeId,target\.slice\(0,7\)\)/);
+ assert.match(src,/"Uniform","Equipment \(monthly\)","Absence form"/);
+ assert.match(src,/dialog\.close\(\);refresh\(\);renderIncentives\(\)/);
+});

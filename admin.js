@@ -328,9 +328,10 @@ function renderAttendanceAdmin(date){
    const daily=incentiveForDay(e,target,a,today(),scheduledSiteId(e,target),off);
    const incentive=daily?(daily.kind==="review"?"Review":(daily.adjustment>0?"+":daily.adjustment<0?"−":"")+money(Math.abs(daily.adjustment))):"—";
    const absence=a?.clockIn||off?"—":a?.absenceFormSubmitted||status==="excuse"?"Submitted":a?.absenceConfirmed?"Not submitted":"Pending review";
-   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),uniform,absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
+   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),uniform,equipmentSummary(e,target.slice(0,7),true),absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  };
- $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Uniform","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
+ $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Uniform","Equipment (monthly)","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
+ $("attendanceTable").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,target.slice(0,7)));
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
  $("attendanceTable").querySelectorAll(".attendance-employee-row").forEach(row=>{
@@ -1592,10 +1593,11 @@ function monthlyUniform(employee,month,asOf=today()){
  return result;
 }
 function incentiveCheckBadge(status,label){return `<span class="incentive-check-badge check-${status}">${benefitText(label)}</span>`;}
-function equipmentSummary(employee,month){
+function equipmentSummary(employee,month,compact=false){
  const check=monthlyEquipment(employee,month);
  const issues=check.items.filter(i=>i.status==="missing"||i.status==="lost");
- return `<div class="incentive-check-cell">${incentiveCheckBadge("complete",check.complete+"/6 complete")}${issues.map(i=>incentiveCheckBadge(i.status,i.label+" · "+i.status)).join("")}${check.unchecked?incentiveCheckBadge("unchecked",check.unchecked+" unchecked"):""}<button type="button" class="small-action equipment-check-btn" data-employee-id="${benefitText(employee.id)}">Mark equipment</button></div>`;
+ const future=month>today().slice(0,7);
+ return `<div class="incentive-check-cell${compact?" attendance-equipment-cell":""}"><div class="equipment-check-counts">${incentiveCheckBadge("complete",check.complete+"/6 complete")}${check.unchecked?incentiveCheckBadge("unchecked",check.unchecked+" unchecked"):""}</div>${issues.length?`<div class="equipment-check-issues">${issues.map(i=>incentiveCheckBadge(i.status,i.label+" · "+i.status)).join("")}</div>`:""}<button type="button" class="small-action equipment-check-btn" data-employee-id="${benefitText(employee.id)}"${future?' disabled title="Future month cannot be checked"':""}>Mark equipment</button></div>`;
 }
 function uniformSummary(employee,month){
  const u=monthlyUniform(employee,month);
@@ -1632,7 +1634,7 @@ function openEquipmentChecklist(employeeId,month){
      const saved=await window.BigGuysCloud.saveEquipmentChecklist(employeeId,month,changes,expected);
      const current=state.employees.find(e=>String(e.id)===String(employeeId));
      if(current){current.equipmentChecks={...(current.equipmentChecks||{}),[month]:saved};cacheState();}
-     dialog.close();renderIncentives();
+     dialog.close();refresh();renderIncentives();
    }catch(err){error.textContent=err?.message||"Unable to save equipment checklist.";error.hidden=false;}
    finally{saving=false;submit.disabled=false;submit.textContent="Save checklist";dialog.querySelectorAll("select,.equipment-cancel").forEach(el=>el.disabled=false);}
  };

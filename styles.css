@@ -458,3 +458,12 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .equipment-dialog-actions .equipment-cancel{border:1px solid #35536c;background:#142b3c;color:#d4e6f4}
 .equipment-dialog-actions button:disabled{opacity:.6;cursor:wait}
 @media(max-width:450px){.incentive-equipment-dialog{padding:16px}.equipment-item{padding:9px;gap:6px}}
+
+/* Show existing monthly equipment marks in daily attendance without creating
+   a second checklist or expanding every attendance row unnecessarily. */
+.equipment-check-counts,.equipment-check-issues{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.attendance-equipment-cell{min-width:154px;max-width:232px;gap:4px}
+.attendance-equipment-cell .incentive-check-badge{font-size:10px;padding:3px 5px}
+.attendance-equipment-cell .equipment-check-btn{margin:0;min-height:25px;padding:4px 8px}
+.attendance-equipment-cell .equipment-check-issues{max-width:232px}
+.equipment-check-btn:disabled{opacity:.45;cursor:not-allowed}
