@@ -304,7 +304,7 @@ function attendanceShiftGroups(employees,date){
  return groups.filter((g,i)=>i<2||g.entries.length);
 }
 function groupedAttendanceTable(groups,heads,renderRow){
- return `<div class="table-scroll unified-attendance-scroll" tabindex="0" role="region" aria-label="Attendance by shift"><table class="table unified-attendance-table"><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead>${groups.map(group=>`<tbody class="attendance-shift-body"><tr class="unified-group-row group-${group.key}"><th colspan="${heads.length}" scope="rowgroup"><span class="unified-group-label">${group.label}</span><span class="unified-group-count">${group.entries.length} employee${group.entries.length===1?"":"s"}</span></th></tr>${group.entries.length?group.entries.map(entry=>`<tr class="attendance-employee-row" data-employee-index="${entry.index}">${renderRow(entry).map(c=>`<td>${c}</td>`).join("")}</tr>`).join(""):`<tr class="unified-empty-row"><td colspan="${heads.length}">No employees assigned to this shift.</td></tr>`}</tbody>`).join("")}</table></div>`;
+ return `<div class="table-scroll unified-attendance-scroll" tabindex="0" role="region" aria-label="Attendance by shift"><table class="table unified-attendance-table"><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead>${groups.map(group=>`<tbody class="attendance-shift-body"><tr class="unified-group-row group-${group.key}"><th colspan="${heads.length}" scope="rowgroup"><span class="unified-group-heading"><span class="unified-group-label">${group.label}</span><span class="unified-group-count">${group.entries.length} employee${group.entries.length===1?"":"s"}</span></span></th></tr>${group.entries.length?group.entries.map(entry=>`<tr class="attendance-employee-row" data-employee-index="${entry.index}">${renderRow(entry).map(c=>`<td>${c}</td>`).join("")}</tr>`).join(""):`<tr class="unified-empty-row"><td colspan="${heads.length}">No employees assigned to this shift.</td></tr>`}</tbody>`).join("")}</table></div>`;
 }
 function renderAttendanceAdmin(date){
  const target=date||today();
@@ -328,10 +328,10 @@ function renderAttendanceAdmin(date){
    const daily=incentiveForDay(e,target,a,today(),scheduledSiteId(e,target),off);
    const incentive=daily?(daily.kind==="review"?"Review":(daily.adjustment>0?"+":daily.adjustment<0?"−":"")+money(Math.abs(daily.adjustment))):"—";
    const absence=a?.clockIn||off?"—":a?.absenceFormSubmitted||status==="excuse"?"Submitted":a?.absenceConfirmed?"Not submitted":"Pending review";
-   return [e.id,e.name,employeeShiftLabel(e,target,a),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),statusBadge(status),uniform,equipmentSummary(e,target.slice(0,7),true),absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
+   return [`<div class="attendance-identity"><strong>${benefitText(e.name)}</strong><small>${benefitText(e.id)}</small></div>`,equipmentSummary(e,target,true),uniform,statusBadge(status),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),employeeShiftLabel(e,target,a),absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  };
- $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["ID","Employee","Assigned shift","Time In","Time Out","Hours","Status","Uniform","Equipment (monthly)","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
- $("attendanceTable").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,target.slice(0,7)));
+ $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["Employee","Equipment","Uniform","Status","Time In","Time Out","Hours","Assigned shift","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
+ $("attendanceTable").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,target));
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
  $("attendanceTable").querySelectorAll(".attendance-employee-row").forEach(row=>{
@@ -1593,11 +1593,26 @@ function monthlyUniform(employee,month,asOf=today()){
  return result;
 }
 function incentiveCheckBadge(status,label){return `<span class="incentive-check-badge check-${status}">${benefitText(label)}</span>`;}
-function equipmentSummary(employee,month,compact=false){
- const check=monthlyEquipment(employee,month);
- const issues=check.items.filter(i=>i.status==="missing"||i.status==="lost");
- const future=month>today().slice(0,7);
- return `<div class="incentive-check-cell${compact?" attendance-equipment-cell":""}"><div class="equipment-check-counts">${incentiveCheckBadge("complete",check.complete+"/6 complete")}${check.unchecked?incentiveCheckBadge("unchecked",check.unchecked+" unchecked"):""}</div>${issues.length?`<div class="equipment-check-issues">${issues.map(i=>incentiveCheckBadge(i.status,i.label+" · "+i.status)).join("")}</div>`:""}<button type="button" class="small-action equipment-check-btn" data-employee-id="${benefitText(employee.id)}"${future?' disabled title="Future month cannot be checked"':""}>Mark equipment</button></div>`;
+const DAILY_EQUIPMENT_STATES=["complete","incomplete","missing","lost"];
+function dailyEquipment(employee,date){
+ const stored=employee.equipmentDailyChecks?.[date]||{};
+ const items=INCENTIVE_EQUIPMENT.map(([key,label])=>({key,label,status:DAILY_EQUIPMENT_STATES.includes(stored[key])?stored[key]:"unchecked"}));
+ const issues=items.filter(i=>["incomplete","missing","lost"].includes(i.status));
+ return {items,issues,checked:items.filter(i=>i.status!=="unchecked").length,complete:items.filter(i=>i.status==="complete").length};
+}
+function equipmentSummary(employee,date,compact=false){
+ const check=dailyEquipment(employee,date);
+ const future=date>today()||isBeforeHire(employee,date);
+ const tone=check.issues.length?"issue":check.checked===6?"ok":"pending";
+ const label=check.issues.length?check.issues.length+" incomplete":check.checked===6?"All 6 complete":"Mark equipment";
+ const detail=check.issues.length?check.issues.map(i=>i.label+" · "+i.status).join(", "):check.checked===6?"Checked":"Not checked";
+ return `<button type="button" class="equipment-check-btn equipment-status-control tone-${tone}${compact?" attendance-equipment-cell":""}" data-employee-id="${benefitText(employee.id)}" data-equipment-date="${date}" aria-label="Mark equipment for ${benefitText(employee.name)} on ${date}"${future?' disabled title="Date not eligible"':""}><span class="equipment-status-dot" aria-hidden="true"></span><span class="equipment-status-copy"><strong>${benefitText(label)}</strong><small>${benefitText(detail)}</small></span><svg class="equipment-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg></button>`;
+}
+function equipmentMonthSummary(employee,month){
+ const dates=Object.keys(employee.equipmentDailyChecks||{}).filter(d=>d.startsWith(month+"-")&&d<=today());
+ const checks=dates.map(d=>dailyEquipment(employee,d)).filter(c=>c.checked);
+ const issues=checks.reduce((sum,c)=>sum+c.issues.length,0);
+ return `<button type="button" class="uniform-review-btn equipment-status-control tone-${issues?"issue":checks.length?"ok":"pending"}" data-employee-id="${benefitText(employee.id)}"><span class="equipment-status-dot" aria-hidden="true"></span><span class="equipment-status-copy"><strong>${checks.length} checked day${checks.length===1?"":"s"}</strong><small>${issues} incomplete item${issues===1?"":"s"} · Review days</small></span><span class="equipment-chevron" aria-hidden="true">›</span></button>`;
 }
 function uniformSummary(employee,month){
  const u=monthlyUniform(employee,month);
@@ -1609,34 +1624,34 @@ function uniformDailyControl(employee,date){
  const value=["complete","missing"].includes(record.uniformStatus)?record.uniformStatus:"unchecked";
  return `<select class="incentive-uniform-select" data-record-id="${benefitText(record.id)}" data-current="${value}" aria-label="Uniform status for ${benefitText(employee.name)} on ${date}">${[["unchecked","Not checked"],["complete","Complete uniform"],["missing","No uniform"]].map(([v,label])=>`<option value="${v}"${v===value?" selected":""}>${label}</option>`).join("")}</select>`;
 }
-function openEquipmentChecklist(employeeId,month){
+function openEquipmentChecklist(employeeId,date){
  const employee=state.employees.find(e=>String(e.id)===String(employeeId));
- if(!employee||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||month>today().slice(0,7))return;
+ if(!employee||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today()||isBeforeHire(employee,date))return;
  if($("incentiveEquipmentDialog"))return;
- const initial=monthlyEquipment(employee,month).items;
- const dialog=document.createElement("dialog");dialog.id="incentiveEquipmentDialog";dialog.className="incentive-equipment-dialog";
+ const initial=dailyEquipment(employee,date).items;
+ const dialog=document.createElement("dialog");dialog.id="incentiveEquipmentDialog";dialog.className="incentive-equipment-dialog daily-equipment-dialog";
  dialog.setAttribute("aria-labelledby","equipmentChecklistTitle");
- dialog.innerHTML=`<form><div class="equipment-dialog-head"><div><h2 id="equipmentChecklistTitle">Equipment checklist</h2><p>${benefitText(employee.name)} · ${month}</p></div><button type="button" class="equipment-cancel" aria-label="Close">×</button></div><div class="equipment-item-list">${initial.map(i=>`<label class="equipment-item"><span>${benefitText(i.label)}</span><select name="${i.key}">${EQUIPMENT_STATES.map(([v,label])=>`<option value="${v}"${v===i.status?" selected":""}>${label}</option>`).join("")}</select></label>`).join("")}</div><p class="equipment-dialog-note">Monthly status only. Mark missing or lost items, or mark complete once verified. These records do not change payroll or incentive amounts.</p><p class="equipment-dialog-error" role="status" hidden></p><div class="equipment-dialog-actions"><button type="button" class="equipment-cancel">Cancel</button><button type="submit" class="small-action equipment-save">Save checklist</button></div></form>`;
+ dialog.innerHTML=`<form><div class="equipment-dialog-head"><div><h2 id="equipmentChecklistTitle">Daily equipment check</h2><p>${benefitText(employee.name)} · ${date}</p></div><button type="button" class="equipment-cancel" aria-label="Close">×</button></div><p class="equipment-dialog-note">Mark only incomplete items. Unmarked items will be saved as complete.</p><div class="equipment-item-list">${initial.map(i=>{const incomplete=["incomplete","missing","lost"].includes(i.status);return `<div class="equipment-item equipment-daily-item${incomplete?" flagged":""}"><label class="equipment-item-check"><input type="checkbox" name="${i.key}" ${incomplete?"checked":""}><span>${benefitText(i.label)}</span></label><select name="${i.key}Reason" aria-label="${benefitText(i.label)} condition" ${incomplete?"":"disabled"}><option value="incomplete"${i.status==="incomplete"?" selected":""}>Incomplete</option><option value="missing"${i.status==="missing"?" selected":""}>Missing</option><option value="lost"${i.status==="lost"?" selected":""}>Lost</option></select></div>`;}).join("")}</div><p class="equipment-dialog-error" role="status" hidden></p><div class="equipment-dialog-actions"><button type="button" class="equipment-cancel">Cancel</button><button type="submit" class="small-action equipment-save">Save daily check</button></div></form>`;
  document.body.append(dialog);
  dialog.querySelectorAll(".equipment-cancel").forEach(btn=>btn.onclick=()=>dialog.close());
+ dialog.querySelectorAll('input[type="checkbox"]').forEach(box=>box.onchange=()=>{const field=dialog.querySelector(`select[name="${box.name}Reason"]`);field.disabled=!box.checked;box.closest(".equipment-daily-item").classList.toggle("flagged",box.checked);});
  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
  let saving=false;
  dialog.addEventListener("cancel",ev=>{if(saving)ev.preventDefault();});
  dialog.querySelector("form").onsubmit=async ev=>{
    ev.preventDefault();if(saving)return;
    const changes={},expected={};
-   for(const item of initial){const value=dialog.querySelector(`select[name="${item.key}"]`).value;if(value!==item.status){changes[item.key]=value;expected[item.key]=item.status;}}
-   if(!Object.keys(changes).length){dialog.close();return;}
+   for(const item of initial){const box=dialog.querySelector(`input[name="${item.key}"]`);changes[item.key]=box.checked?dialog.querySelector(`select[name="${item.key}Reason"]`).value:"complete";expected[item.key]=item.status;}
    const submit=dialog.querySelector(".equipment-save"),error=dialog.querySelector(".equipment-dialog-error");
    saving=true;submit.disabled=true;submit.textContent="Saving…";error.hidden=true;
-   dialog.querySelectorAll("select,.equipment-cancel").forEach(el=>el.disabled=true);
+   dialog.querySelectorAll("input,select,.equipment-cancel").forEach(el=>el.disabled=true);
    try{
-     const saved=await window.BigGuysCloud.saveEquipmentChecklist(employeeId,month,changes,expected);
+     const saved=await window.BigGuysCloud.saveDailyEquipmentChecklist(employeeId,date,changes,expected);
      const current=state.employees.find(e=>String(e.id)===String(employeeId));
-     if(current){current.equipmentChecks={...(current.equipmentChecks||{}),[month]:saved};cacheState();}
+     if(current){current.equipmentDailyChecks={...(current.equipmentDailyChecks||{}),[date]:saved};cacheState();}
      dialog.close();refresh();renderIncentives();
    }catch(err){error.textContent=err?.message||"Unable to save equipment checklist.";error.hidden=false;}
-   finally{saving=false;submit.disabled=false;submit.textContent="Save checklist";dialog.querySelectorAll("select,.equipment-cancel").forEach(el=>el.disabled=false);}
+   finally{saving=false;submit.disabled=false;submit.textContent="Save daily check";dialog.querySelectorAll("input,.equipment-cancel").forEach(el=>el.disabled=false);dialog.querySelectorAll("select").forEach(el=>{el.disabled=!el.closest(".equipment-daily-item").querySelector("input").checked;});}
  };
  dialog.showModal();
 }
@@ -1671,16 +1686,20 @@ function renderIncentives(){
  const rows=state.employees.map(e=>monthlyIncentive(e,month));
  const total=key=>rows.reduce((sum,r)=>sum+r[key],0);
  $("incentiveSummary").innerHTML=`<div><span>Earned rewards</span><b>${money(total("reward"))}</b></div><div><span>Attendance adjustments</span><b>−${money(total("deductions"))}</b></div><div><span>Net incentive</span><b>${money(total("balance"))}</b></div><div><span>Dates to review</span><b>${total("review")}</b></div>`;
- renderBenefitTable("incentiveTable",table(rows.map(r=>[benefitText(r.employee.name),equipmentSummary(r.employee,month),uniformSummary(r.employee,month),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","Monthly equipment","Daily uniform","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]),month);
- $("incentiveTable").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,month));
+ renderBenefitTable("incentiveTable",table(rows.map(r=>[benefitText(r.employee.name),equipmentMonthSummary(r.employee,month),uniformSummary(r.employee,month),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","Daily equipment","Daily uniform","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]),month);
  $("incentiveTable").querySelectorAll(".uniform-review-btn").forEach(btn=>btn.onclick=()=>{
    $("incentiveEmployee").value=btn.dataset.employeeId;renderIncentives();$("incentiveDetail")?.scrollIntoView({behavior:"smooth",block:"nearest"});
  });
  $("incentiveReviewNote").textContent=(total("review")?"Unverified or missing attendance is not penalized until reviewed. ":"")+"These are monthly calculations, not deductions from wages or automatic payments. Review earlier periods against the policy effective date before release.";
  const selected=$("incentiveEmployee")?.value||"";
- const detail=rows.filter(r=>!selected||String(r.employee.id)===selected).flatMap(r=>r.days.map(d=>[d.date,benefitText(r.employee.name),d.status,d.adjustment<0?"−"+money(-d.adjustment):d.adjustment>0?"+"+money(d.adjustment):money(0),uniformDailyControl(r.employee,d.date)]));
+ const detail=rows.filter(r=>!selected||String(r.employee.id)===selected).flatMap(r=>{
+   const byDate=new Map(r.days.map(d=>[d.date,d]));
+   for(const date of Object.keys(r.employee.equipmentDailyChecks||{}))if(date.startsWith(month+"-")&&date<=today()&&!byDate.has(date))byDate.set(date,{date,status:"Equipment check only",adjustment:0});
+   return [...byDate.values()].map(d=>[d.date,benefitText(r.employee.name),d.status,d.adjustment<0?"−"+money(-d.adjustment):d.adjustment>0?"+"+money(d.adjustment):money(0),uniformDailyControl(r.employee,d.date),equipmentSummary(r.employee,d.date)]);
+ });
  detail.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
- renderBenefitTable("incentiveDetail",table(detail,["Date","Employee","Attendance / review","Incentive adjustment","Uniform status"]),JSON.stringify([month,selected]));
+ renderBenefitTable("incentiveDetail",table(detail,["Date","Employee","Attendance / review","Incentive adjustment","Uniform status","Daily equipment"]),JSON.stringify([month,selected]));
+ $("incentiveDetail").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,btn.dataset.equipmentDate));
  $("incentiveDetail").querySelectorAll(".incentive-uniform-select").forEach(select=>select.onchange=async()=>{
    const previous=select.dataset.current;
    select.disabled=true;

@@ -400,6 +400,26 @@
       return next;
     });
   }
+  async function saveDailyEquipmentChecklist(employeeId,date,changes,expected={}){
+    await initFirebase();await auth.authStateReady?.();
+    if(!isAdmin())throw new Error('Admin authentication required.');
+    const keys=['chamois','microfiber','shampooSponge','towel','brush','detailingBrush'];
+    const statuses=['complete','incomplete','missing','lost'];
+    const id=String(employeeId||'');
+    const now=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    if(!id||id.includes('/')||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>now||date<ATTENDANCE_START_DATE||Number.isNaN(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error('Invalid employee or date.');
+    if(Object.keys(changes||{}).length!==keys.length||keys.some(key=>!statuses.includes(changes[key])))throw new Error('Invalid daily equipment checklist.');
+    const ref=db.doc(`${C.employees}/${id}`);
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);if(!snap.exists)throw new Error('Employee no longer exists.');
+      const employee=snap.data();if(employee.hireDate&&date<employee.hireDate)throw new Error('Date is before employee hire date.');
+      const existing=employee.equipmentDailyChecks?.[date]||{};
+      const next={};
+      for(const key of keys){const old=statuses.includes(existing[key])?existing[key]:'unchecked';if(expected[key]!==old)throw new Error('Checklist changed. Close and reopen it before saving.');next[key]=changes[key];}
+      tx.set(ref,{equipmentDailyChecks:{[date]:next},equipmentDailyCheckAudit:{[date]:{by:auth.currentUser.uid,at:new Date().toISOString()}},updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+      return next;
+    });
+  }
   async function saveUniformStatus(recordId,value){
     await initFirebase();
     if(!isAdmin())throw new Error('Admin authentication required.');
@@ -525,5 +545,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveDailyEquipmentChecklist,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();
