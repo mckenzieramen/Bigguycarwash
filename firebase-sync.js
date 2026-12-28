@@ -340,6 +340,20 @@
       throw error;
     }
   }
+  // Read only known receipt IDs belonging to this kiosk session. Never expose
+  // the admin sales collection or allow anonymous collection-wide queries.
+  async function readOwnSalesReceipts(employeeId,date,ids){
+    await initFirebase();const user=await ensureAuth('dtr');
+    const unique=[...new Set(ids||[])].filter(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,100}$/.test(id));
+    const results=await Promise.allSettled(unique.map(async id=>{
+      const snap=await submissionRef(id).get({source:'server'});
+      if(!snap.exists)return null;
+      const row=snap.data();
+      if(row.submittedByUid!==user.uid||String(row.employeeId)!==String(employeeId)||row.date!==date)return null;
+      return {id,time:row.time,category:row.category,amount:row.amount,status:row.status};
+    }));
+    return {rows:results.filter(r=>r.status==='fulfilled'&&r.value).map(r=>r.value),unavailable:results.filter(r=>r.status==='rejected'||!r.value).length};
+  }
   async function watchSalesSubmissions(onRows,onError){
     await initFirebase();await ensureAuth('admin');
     // Keep this separate from the core DTR/business listeners. Missing
@@ -550,5 +564,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveDailyEquipmentChecklist,saveUniformStatusPatch,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,readOwnSalesReceipts,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveDailyEquipmentChecklist,saveUniformStatusPatch,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();

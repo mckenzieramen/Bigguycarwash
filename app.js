@@ -38,9 +38,9 @@ const LAST_CAPTURE_KEY="bigguys_last_face_capture";
 const CAPTURE_HOLD_MS=500;
 let attendanceCooldownUntil=0;
 let salesSession=null,salesExpiryTimer=null,salesSubmitBusy=false;
-let lastVerifiedAt=0;
+let lastVerifiedAt=0, salesSummarySession=null, salesSummaryTimer=null;
 const SALES_RECOGNITION_MS=15000, SALES_FORM_MS=120000;
-function disableSalesAction(){lastVerifiedAt=0;$("enterSales").disabled=true;}
+function disableSalesAction(){lastVerifiedAt=0;$("enterSales").disabled=true;$("viewSalesSummary").disabled=true;}
 function clearSalesSession(){
  clearTimeout(salesExpiryTimer);salesExpiryTimer=null;salesSession=null;
  const dialog=$("employeeSalesDialog");
@@ -66,6 +66,55 @@ function rememberUnconfirmedSale(session){
 }
 function forgetUnconfirmedSale(session){
  try{sessionStorage.removeItem(pendingSaleKey(session.employeeId,session.date));}catch{}
+}
+function receiptStorageKey(employeeId,date){return `bigguys_sale_receipts:${employeeId}:${date}`;}
+function receiptIds(employeeId,date){
+ try{const ids=JSON.parse(localStorage.getItem(receiptStorageKey(employeeId,date))||"[]");return Array.isArray(ids)?ids:[];}catch{return [];}
+}
+function rememberSaleReceipt(session){
+ try{const ids=receiptIds(session.employeeId,session.date);localStorage.setItem(receiptStorageKey(session.employeeId,session.date),JSON.stringify([...new Set([...ids,session.id])]));}catch(err){console.warn("Receipt index could not be saved",err);}
+}
+function closeSalesSummary(){
+ clearTimeout(salesSummaryTimer);salesSummaryTimer=null;salesSummarySession=null;
+ const dialog=$("employeeSalesSummaryDialog");if(dialog.open)dialog.close();
+ $("employeeSalesSummaryContent").replaceChildren();$("employeeSalesSummaryIdentity").textContent="";
+}
+function endSalesSummary(){closeSalesSummary();clearAfterAttendance("Sales summary closed. Scan again to continue.");}
+const saleSummaryMoney=n=>new Intl.NumberFormat("en-PH",{style:"currency",currency:"PHP"}).format(n);
+function receiptTotals(rows){
+ const totals={pending:{count:0,amount:0},approved:{count:0,amount:0},rejected:{count:0,amount:0}};
+ for(const row of rows){if(!Object.hasOwn(totals,row.status))continue;totals[row.status].count++;totals[row.status].amount+=Math.round(Number(row.amount||0)*100);}
+ for(const item of Object.values(totals))item.amount/=100;
+ return totals;
+}
+async function refreshEmployeeSalesSummary(){
+ const session=salesSummarySession;if(!session||session.loading)return;
+ const host=$("employeeSalesSummaryContent"),refreshBtn=$("refreshEmployeeSalesSummary");session.loading=true;refreshBtn.disabled=true;host.textContent="Checking receipts in Firebase…";
+ try{
+  const result=await window.BigGuysCloud.readOwnSalesReceipts(session.employeeId,session.date,receiptIds(session.employeeId,session.date));
+  if(salesSummarySession!==session)return;
+  const rows=result.rows.slice().sort((a,b)=>String(b.time).localeCompare(String(a.time))),totals=receiptTotals(rows);
+  host.replaceChildren();
+  const grid=document.createElement("div");grid.className="sale-summary-grid";
+  for(const [status,label] of [["approved","Approved"],["pending","Pending"],["rejected","Rejected"]]){
+   const card=document.createElement("div");card.className="sale-summary-stat "+status;
+   const name=document.createElement("span");name.textContent=label+" · "+totals[status].count;
+   const amount=document.createElement("strong");amount.textContent=saleSummaryMoney(totals[status].amount);card.append(name,amount);grid.append(card);
+  }
+  host.append(grid);
+  const count=document.createElement("p");count.className="sale-summary-note";count.textContent=rows.length+" confirmed receipt"+(rows.length===1?"":"s")+(result.unavailable?" · "+result.unavailable+" unavailable; totals may be incomplete":"");host.append(count);
+  for(const r of rows){const item=document.createElement("div");item.className="sale-summary-receipt";const info=document.createElement("div");const label=document.createElement("strong");label.textContent=r.category+" · "+saleSummaryMoney(r.amount);const time=document.createElement("small");time.textContent=r.time;info.append(label,time);const status=document.createElement("span");status.className="sale-summary-status "+r.status;status.textContent=r.status;item.append(info,status);host.append(item);}
+ }catch(error){if(salesSummarySession===session)host.textContent="Unable to verify receipts. Refresh to retry.";}
+ finally{if(salesSummarySession===session){session.loading=false;refreshBtn.disabled=false;}}
+}
+function openEmployeeSalesSummary(){
+ if(recordBusy||salesSession||salesSubmitBusy||salesSummarySession||!recognizedEmployee||!lastVerifiedAt||performance.now()-lastVerifiedAt>=SALES_RECOGNITION_MS||!window.__DTR_ACCESS_UNLOCKED__)return;
+ const employee=recognizedEmployee,date=today();
+ salesSummarySession={employeeId:String(employee.id),date,siteId:employeeSiteId(employee,date),shiftId:assignedShift(employee,date)?.id};
+ $("employeeSalesSummaryIdentity").textContent=employee.name+" · "+date;
+ $("timeIn").disabled=true;$("timeOut").disabled=true;disableSalesAction();clearTimeout(recognitionToastTimer);recognitionToastTimer=null;
+ $("employeeSalesSummaryDialog").showModal();
+ salesSummaryTimer=setTimeout(endSalesSummary,45000);refreshEmployeeSalesSummary();
 }
 function openEmployeeSales(){
  if(recordBusy||salesSession||!recognizedEmployee||!lastVerifiedAt||performance.now()-lastVerifiedAt>=SALES_RECOGNITION_MS||!window.__DTR_ACCESS_UNLOCKED__)return;
@@ -113,7 +162,7 @@ async function submitEmployeeSales(event){
   // acknowledgement cannot create a second request.
   const submitted=session.payload||{employeeId:session.employeeId,date:session.date,time:timeNow(),siteId:session.siteId,amount,remittance,expense,category};
   if(session.payload&&(amount!==submitted.amount||remittance!==submitted.remittance||expense!==submitted.expense||category!==submitted.category))throw new Error("Retry the original amounts to check whether the previous submission succeeded.");
-  session.payload=submitted;rememberUnconfirmedSale(session);
+  session.payload=submitted;rememberUnconfirmedSale(session);rememberSaleReceipt(session);
   const receipt=await window.BigGuysCloud.submitFaceSale(session.id,submitted);
   const status=receipt.status;forgetUnconfirmedSale(session);
   if(salesSession!==session)return;
@@ -129,6 +178,11 @@ async function submitEmployeeSales(event){
  }
 }
 $("enterSales").onclick=openEmployeeSales;
+$("viewSalesSummary").onclick=openEmployeeSalesSummary;
+$("closeEmployeeSalesSummary").onclick=endSalesSummary;
+$("doneEmployeeSalesSummary").onclick=endSalesSummary;
+$("refreshEmployeeSalesSummary").onclick=refreshEmployeeSalesSummary;
+$("employeeSalesSummaryDialog").addEventListener("cancel",e=>{e.preventDefault();endSalesSummary();});
 $("employeeSalesForm").onsubmit=submitEmployeeSales;
 $("cancelEmployeeSales").onclick=()=>{if(!salesSubmitBusy)finishSalesSession("Sales entry closed. Ready for the next scan.");};
 $("employeeSalesDialog").addEventListener("cancel",event=>{event.preventDefault();if(!salesSubmitBusy)finishSalesSession("Sales entry closed. Ready for the next scan.");});
@@ -144,7 +198,7 @@ function startDtrClock(){clearInterval(window.bigGuysDtrClock);updateDtrClock();
 startDtrClock();
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)startDtrClock();});
 function setOval(status){const oval=$("ovalFrame");oval.classList.remove("oval-red","oval-green");oval.classList.add(status==="good"?"oval-green":"oval-red")}
-function resetRecognition(message="Place your face inside the oval."){disableSalesAction();recognizedEmployee=null;validSince=0;captureBusy=false;if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}$("cameraStatus").textContent=message;$("recognized").classList.add("hidden");$("timeIn").disabled=true;$("timeOut").disabled=true}
+function resetRecognition(message="Place your face inside the oval."){closeSalesSummary();disableSalesAction();recognizedEmployee=null;validSince=0;captureBusy=false;if(recognitionToastTimer){clearTimeout(recognitionToastTimer);recognitionToastTimer=null;}$("cameraStatus").textContent=message;$("recognized").classList.add("hidden");$("timeIn").disabled=true;$("timeOut").disabled=true}
 async function loadModels(){
  if(modelsReady)return true;
  if(typeof faceapi==="undefined"){$("cameraStatus").textContent="Face recognition library did not load. Refresh the page.";setOval("bad");return false}
@@ -243,11 +297,12 @@ function updateAttendanceControls(employee){
 async function verifyFace(detection){
  const match=bestEmployee(detection.descriptor);
  if(salesSession||salesSubmitBusy||recordBusy)return;
+  if(salesSummarySession)return;
  if(recognizedEmployee&&String(recognizedEmployee.id)!==String(match.employee?.id||""))resetRecognition("Verifying the next employee…");
  if(match.employee&&match.distance<=.60){
   const verifiedDuty=assignedDuty(match.employee);
   const atAssignedSite=await verifyEmployeeSite(match.employee);
-  if(salesSession||salesSubmitBusy||recordBusy||!window.__DTR_ACCESS_UNLOCKED__)return;
+  if(salesSession||salesSubmitBusy||recordBusy||salesSummarySession||!window.__DTR_ACCESS_UNLOCKED__)return;
   const currentEmployee=(state.employees||[]).find(e=>String(e.id)===String(match.employee.id));
   const currentDuty=assignedDuty(currentEmployee);
   if(!currentEmployee||verifiedDuty.site!==currentDuty.site||verifiedDuty.shift?.id!==currentDuty.shift?.id){resetRecognition("Schedule changed. Scan again.");return;}
@@ -267,7 +322,7 @@ async function verifyFace(detection){
   recognizedEmployee=match.employee;
   if(window.BIGGUYS_DTR_SET_ASSIGNED_SITE)window.BIGGUYS_DTR_SET_ASSIGNED_SITE(employeeSiteId(match.employee));
   nextRecognitionAt=performance.now()+2000;
-  lastVerifiedAt=performance.now();$("enterSales").disabled=false;
+  lastVerifiedAt=performance.now();$("enterSales").disabled=false;$("viewSalesSummary").disabled=false;
   saveFaceSnapshot(match.employee,detection);
   $("employeeName").textContent=match.employee.name;
   $("employeeId").textContent=match.employee.id;
@@ -292,6 +347,7 @@ async function scanLoop(){
  if(scanning||!modelsReady)return;scanning=true;
  try{
   if(salesSession||salesSubmitBusy||recordBusy)return;
+  if(salesSummarySession)return;
   const video=$("camera");
   if(video.readyState<2){$("cameraStatus").textContent="Starting live face scan…";return}
   if(performance.now()<attendanceCooldownUntil){
@@ -346,7 +402,7 @@ function speakAttendance(message){
  }catch(e){console.warn("Voice confirmation unavailable:",e)}
 }
 async function record(type,{retainVerified=false}={}){
- if(recordBusy||salesSession||salesSubmitBusy)return;
+ if(recordBusy||salesSession||salesSubmitBusy||salesSummarySession)return;
  if(!recognizedEmployee){$("result").innerHTML='<div class="result late-result">Face not recognized.</div>';return}
  const employee=recognizedEmployee;
  const verificationAt=lastVerifiedAt;
@@ -415,7 +471,7 @@ async function record(type,{retainVerified=false}={}){
   // Preserve a short verified action window after automatic Time In.
   // Scanning still allows a different employee to replace this identity.
   lastVerifiedAt=verificationAt;
-  $("enterSales").disabled=false;
+  $("enterSales").disabled=false;$("viewSalesSummary").disabled=false;
   updateAttendanceControls(employee);
   $("cameraStatus").textContent="✓ Time In saved. Enter Sales, Time Out, or scan the next employee.";
   return;
@@ -430,6 +486,10 @@ $("timeIn").onclick=()=>record("in");$("timeOut").onclick=()=>record("out");asyn
  // Firestore listeners deliver schedule/employee changes in near-real-time.
  // If the currently recognized employee's schedule changes, immediately
  // switch the live geofence to the new assigned site and re-check GPS.
+ if(salesSummarySession){
+  const current=state.employees?.find(e=>String(e.id)===salesSummarySession.employeeId);
+  if(!current||employeeSiteId(current)!==salesSummarySession.siteId||assignedShift(current)?.id!==salesSummarySession.shiftId||salesSummarySession.date!==today()){endSalesSummary();}
+ }
  if(salesSession){
   const current=state.employees?.find(e=>String(e.id)===salesSession.employeeId);
   if(!current||employeeSiteId(current)!==salesSession.siteId||assignedShift(current)?.id!==salesSession.shiftId){

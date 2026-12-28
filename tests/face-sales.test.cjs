@@ -120,3 +120,20 @@ test('Firestore rules restrict requests and tie approval to the matching officia
  assert.match(rules,/getAfter\(\/databases\/\$\(database\)\/documents\/bigguys_sales\/\$\(d\.saleId\)\)/);
  assert.match(rules,/match \/bigguys_sales\/\{id\} \{\s*allow read: if admin\(\);\s*allow write: if admin\(\);/);
 });
+
+test('kiosk summary reads only matching known receipts, de-duplicates IDs and excludes another employee/date or UID',async()=>{
+ const x=fixture();await x.api.submitFaceSale(id,payload);
+ const next='submission-654321';await x.api.submitFaceSale(next,{...payload,date:'2026-12-26'});
+ const other='submission-987654';await x.api.submitFaceSale(other,{...payload,employeeId:'EMP-02'});
+ const unauthorized='submission-321987';await x.api.submitFaceSale(unauthorized,payload);
+ x.data.get(pendingPath(unauthorized)).submittedByUid='other';
+ const result=await x.api.readOwnSalesReceipts(payload.employeeId,payload.date,[id,id,next,other,unauthorized]);
+ assert.equal(result.rows.length,1);assert.equal(result.rows[0].status,'pending');assert.equal(result.rows[0].amount,2500);assert.equal(result.unavailable,3);
+});
+test('daily admin totals count official ledger once and keep pending and rejected separate',()=>{
+ const admin=read('admin.js'),ctx={};
+ vm.runInNewContext(admin.slice(admin.indexOf('function dailySalesSummaryTotals('),admin.indexOf('function renderDtrSalesSummary(')),ctx);
+ const date=payload.date,rows=[{date,amount:2500},{date,amount:500},{date:'2026-12-26',amount:5000}];
+ const requests=[{date,status:'approved',amount:2500},{date,status:'pending',amount:300},{date,status:'rejected',amount:400}];
+ const total=ctx.dailySalesSummaryTotals(date,rows,requests);assert.equal(total.sales,3000);assert.equal(total.count,2);assert.equal(total.pendingAmount,300);assert.equal(total.requestCount,3);assert.equal(total.rejectedCount,1);
+});

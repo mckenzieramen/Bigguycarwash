@@ -347,6 +347,7 @@ async function updateUniformFromControl(select,record){
 }
 function renderAttendanceAdmin(date){
  const target=date||today();
+ renderDtrSalesSummary(target);
  if(target<ATTENDANCE_START_DATE){$("attendanceTable").innerHTML='<p class="muted">Attendance tracking starts November 3, 2026. No attendance or penalties apply before this date.</p>';return;}
  if($("attendanceDate") && $("attendanceDate").value!==target)$("attendanceDate").value=target;
  const allGroups=attendanceShiftGroups(state.employees,target);
@@ -358,7 +359,8 @@ function renderAttendanceAdmin(date){
  if(connection){const [tone,label]=complianceSyncLabel();connection.dataset.state=tone;connection.textContent=label;}
  const rowFor=({employee:e,record:a})=>{
    const off=isEmployeeOff(e,target);
-   const sales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===target).reduce((t,x)=>t+Number(x.amount||0),0);
+   const employeeSales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===target);
+   const sales=employeeSales.reduce((t,x)=>t+Number(x.amount||0),0);
    const rate=isWorkedAttendance(a)?effectiveCommissionRate(e,target,a.status):0;
    let status=displayedAttendanceStatus(e,target,a);
    let action="—";
@@ -373,7 +375,7 @@ function renderAttendanceAdmin(date){
    const daily=incentiveForDay(e,target,a,today(),scheduledSiteId(e,target),off);
    const incentive=daily?(daily.kind==="review"?"Review":(daily.adjustment>0?"+":daily.adjustment<0?"−":"")+money(Math.abs(daily.adjustment))):"—";
    const absence=a?.clockIn||off?"—":a?.absenceFormSubmitted||status==="excuse"?"Submitted":a?.absenceConfirmed?"Not submitted":"Pending review";
-   return [`<div class="attendance-identity"><strong>${benefitText(e.name)}</strong><small>${benefitText(e.id)}</small></div>`,equipmentSummary(e,target,true),uniform,statusBadge(status),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),employeeShiftLabel(e,target,a),absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
+   return [`<div class="attendance-identity"><strong>${benefitText(e.name)}</strong><small>${benefitText(e.id)}</small></div>`,equipmentSummary(e,target,true),uniform,statusBadge(status),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),employeeShiftLabel(e,target,a),absence,incentive,`<span class="dtr-sales-cell"><span>${money(sales)}</span><small>${employeeSales.length} transaction${employeeSales.length===1?"":"s"}</small></span>`,`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  };
  const attendanceHost=$("attendanceTable");
  const markup=groups.length?groupedAttendanceTable(groups,["Employee","Equipment","Uniform","Status","Time In","Time Out","Hours","Assigned shift","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor)+attendanceMobileCards(groups,rowFor):'<div class="compliance-empty"><strong>No employees match your filters.</strong><span>Change the search or equipment status to see more employees.</span></div>';
@@ -1207,9 +1209,26 @@ function faceApprovalElement(tag,text,className){
 function faceSubmittedMillis(row){
  const ts=row.submittedAt;return ts?.toMillis?.()||0;
 }
+function dailySalesSummaryTotals(date,sales,submissions){
+ const official=sales.filter(r=>r.date===date),requests=submissions.filter(r=>r.date===date);
+ const total=(rows,key)=>rows.reduce((sum,r)=>sum+Math.round(Number(r[key]||0)*100),0)/100;
+ const pending=requests.filter(r=>r.status==="pending"),approved=requests.filter(r=>r.status==="approved"),rejected=requests.filter(r=>r.status==="rejected");
+ return {count:official.length,sales:total(official,"amount"),pendingCount:pending.length,pendingAmount:total(pending,"amount"),approvedCount:approved.length,rejectedCount:rejected.length,requestCount:requests.length};
+}
+function renderDtrSalesSummary(date){
+ const host=$("dtrSalesSummary");if(!host)return;
+ const s=dailySalesSummaryTotals(date,state.sales,faceSubmissionRows);
+ const expenses=totalExpensesForDate(date),remitted=totalRemittanceForDate(date),expected=s.sales-expenses;
+ const commission=state.employees.reduce((sum,e)=>sum+commissionFor(e,date),0),payroll=state.employees.reduce((sum,e)=>sum+pay(e,date),0);
+ const cards=[["Official sales",money(s.sales),s.count+" logged transactions","approved"],["Pending approval",faceApprovalConnected?money(s.pendingAmount):"—",faceApprovalConnected?s.pendingCount+" pending submissions":"Live status unavailable","pending"],["Expenses",money(expenses),"Official sales expenses",""],["Expected remittance",money(expected),"Sales less expenses",""],["Actual remittance",money(remitted),money(Math.abs(remitted-expected))+(remitted<expected?" short":remitted>expected?" over":" balanced"),""],["Total commission",money(commission),"Based on employee attendance",""],["Total daily pay",money(payroll),"Existing payroll calculation",""]];
+ host.innerHTML=cards.map(([label,value,detail,tone])=>`<div class="sale-summary-stat ${tone}"><span>${label}</span><strong>${value}</strong><small>${detail}</small></div>`).join("");
+ $("dtrSalesSummaryDate").textContent=date;
+ $("dtrSalesSummaryStatus").textContent=faceApprovalConnected?`${s.requestCount} face-scan submissions · ${s.approvedCount} approved · ${s.pendingCount} pending · ${s.rejectedCount} rejected. Pending and rejected submissions are excluded from official totals.`:"Approval counts unavailable until Firebase connects. Official totals use the Daily Sales Log.";
+}
 function renderFaceSalesApprovals(){
  const list=$("faceApprovalList"),history=$("faceApprovalHistory"),status=$("faceApprovalStatus");
  if(!list||!history||!status)return;
+ if($("dtrSalesSummary"))renderDtrSalesSummary(attendanceDateValue());
  const pending=faceSubmissionRows.filter(r=>r.status==="pending").sort((a,b)=>faceSubmittedMillis(b)-faceSubmittedMillis(a));
  const unavailable=!faceApprovalConnected&&faceApprovalMessage.startsWith("Sales approvals unavailable");
  const countLabel=faceApprovalConnected?`${pending.length} pending`:unavailable?"Unavailable":"Connecting…";
