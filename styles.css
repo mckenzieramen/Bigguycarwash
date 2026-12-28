@@ -434,3 +434,27 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .employee-roster-table .assignment-empty select{color:#9aafbe!important}
 .employee-roster-table .roster-empty{padding:20px;color:#a4bbcc;text-align:center}
 @media(max-width:700px){.employee-roster-table{min-width:1230px}.employee-roster-table .unified-roster-slot{width:156px}.roster-key{font-size:10px}}
+
+/* Monthly equipment and daily uniform compliance, separate from wage calculations. */
+.incentive-check-cell{display:flex;align-items:flex-start;flex-direction:column;gap:5px;min-width:118px}
+.incentive-check-badge{font-size:10px;font-weight:650;display:inline-block;border:1px solid #36526a;border-radius:5px;padding:4px 6px;line-height:1.25;white-space:normal}
+.incentive-check-badge.check-complete{color:#86e6b7;border-color:#285b4b;background:#102d27}
+.incentive-check-badge.check-missing,.incentive-check-badge.check-lost{color:#ffc1ba;border-color:#79474a;background:#352328}
+.incentive-check-badge.check-unchecked{color:#b2c5d3;background:#172b3b}
+.incentive-check-cell .small-action{font-size:10px;white-space:nowrap;padding:5px 8px;margin-top:2px}
+.incentive-uniform-select,.uniform-status{min-width:132px;font-size:11px;color:#dceaf6;background:#0d2437;border:1px solid #35536c;border-radius:6px;padding:7px 8px;color-scheme:dark}
+.incentive-equipment-dialog{box-sizing:border-box;width:min(460px,calc(100% - 28px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px;border:1px solid #35576f;border-radius:16px;background:#0d2030;color:#e7f0fa;color-scheme:dark;box-shadow:0 22px 80px #000a}
+.incentive-equipment-dialog::backdrop{background:#030b15bb;backdrop-filter:blur(4px)}
+.equipment-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}
+.equipment-dialog-head h2{font-size:20px;margin:0 0 5px}.equipment-dialog-head p{color:#9eb6ca;margin:0;font-size:12px}
+.equipment-dialog-head button{width:32px;height:32px;border:1px solid #35536c;border-radius:8px;background:#152b3b;color:#d9e8f5;font-size:19px;cursor:pointer}
+.equipment-item-list{display:grid;gap:8px}
+.equipment-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,42%);align-items:center;gap:12px;background:#081926;border:1px solid #233d50;border-radius:9px;padding:10px 12px;font-size:13px;font-weight:650}
+.equipment-item select{width:100%;min-width:0;border:1px solid #36536b;border-radius:6px;padding:9px 6px;font-size:12px;background:#0f2639;color:#e3eef8}
+.equipment-dialog-note{font-size:11px;color:#a8bfd1;line-height:1.5;margin:13px 0}
+.equipment-dialog-error{font-size:12px;color:#ffb9b1;background:#3c2427;border:1px solid #795151;padding:10px;border-radius:7px}
+.equipment-dialog-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+.equipment-dialog-actions button{padding:10px 14px;font-size:12px;border-radius:8px;cursor:pointer}
+.equipment-dialog-actions .equipment-cancel{border:1px solid #35536c;background:#142b3c;color:#d4e6f4}
+.equipment-dialog-actions button:disabled{opacity:.6;cursor:wait}
+@media(max-width:450px){.incentive-equipment-dialog{padding:16px}.equipment-item{padding:9px;gap:6px}}

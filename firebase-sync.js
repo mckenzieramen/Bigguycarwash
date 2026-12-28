@@ -375,6 +375,31 @@
     });
   }
   async function saveSale(sale){await initFirebase();if(!isAdmin())throw new Error('Admin authentication required.');if(!sale?.id)throw new Error('invalid-argument: sale ID is missing.');await db.doc(`${C.sales}/${sale.id}`).set({...sale,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});return readCloud();}
+  async function saveEquipmentChecklist(employeeId,month,changes,expected={}){
+    await initFirebase();
+    await auth.authStateReady?.();
+    if(!isAdmin())throw new Error('Admin authentication required.');
+    const keys=['chamois','microfiber','shampooSponge','towel','brush','detailingBrush'];
+    const statuses=['unchecked','complete','missing','lost'];
+    const id=String(employeeId||'');
+    if(!id||id.includes('/')||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error('Invalid employee or month.');
+    const entries=Object.entries(changes||{});
+    if(!entries.length||entries.some(([key,value])=>!keys.includes(key)||!statuses.includes(value)))throw new Error('Invalid equipment checklist.');
+    const ref=db.doc(`${C.employees}/${id}`);
+    return db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(!snap.exists)throw new Error('Employee no longer exists.');
+      const checks=snap.data().equipmentChecks?.[month]||{};
+      const next={...checks};
+      for(const [key,value] of entries){
+        const old=statuses.includes(checks[key])?checks[key]:'unchecked';
+        if(expected[key]!==old)throw new Error('Checklist changed. Close and reopen it before saving.');
+        next[key]=value;
+      }
+      tx.set(ref,{equipmentChecks:{[month]:next},equipmentCheckAudit:{[month]:{by:auth.currentUser.uid,at:new Date().toISOString()}},updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+      return next;
+    });
+  }
   async function saveUniformStatus(recordId,value){
     await initFirebase();
     if(!isAdmin())throw new Error('Admin authentication required.');
@@ -500,5 +525,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();

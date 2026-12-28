@@ -87,3 +87,49 @@ test('benefit scroll positions survive markup refresh, reset when a filter chang
  ctx.renderBenefitTable('incentiveDetail','updated','dec-e2');
  assert.equal(host.scrollTop,0);assert.equal(host.scrollLeft,0);
 });
+
+test('monthly equipment checks and daily uniform flags are independent from incentive amounts',()=>{
+ const {ctx,employee}=setup();
+ employee.equipmentChecks={'2026-12':{chamois:'lost',microfiber:'missing',towel:'complete'},'2026-11':{chamois:'complete'}};
+ ctx.state.attendance=[
+  {id:'a1',employeeId:'e1',date:'2026-12-01',status:'ontime',clockIn:'08:00',uniformStatus:'complete'},
+  {id:'a2',employeeId:'e1',date:'2026-12-02',status:'late',clockIn:'09:01',uniformStatus:'missing'},
+  {id:'a3',employeeId:'e1',date:'2026-12-03',status:'early',clockIn:'07:59'},
+  {id:'a4',employeeId:'e1',date:'2026-12-04',status:'absent',uniformStatus:'missing',absenceConfirmed:true},
+  {id:'a5',employeeId:'e1',date:'2026-11-04',status:'ontime',clockIn:'08:00',uniformStatus:'complete'}
+ ];
+ const gear=ctx.monthlyEquipment(employee,'2026-12');
+ assert.equal(gear.items.length,6);assert.equal(gear.lost,1);assert.equal(gear.missing,1);assert.equal(gear.complete,1);assert.equal(gear.unchecked,3);
+ assert.equal(ctx.monthlyEquipment(employee,'2026-11').lost,0);
+ assert.deepEqual(JSON.parse(JSON.stringify(ctx.monthlyUniform(employee,'2026-12'))),{complete:1,missing:1,unchecked:1});
+ assert.match(ctx.equipmentSummary(employee,'2026-12'),/Chamois · lost/);
+ assert.match(ctx.equipmentSummary(employee,'2026-12'),/Microfiber · missing/);
+ assert.match(ctx.uniformDailyControl(employee,'2026-12-01'),/value="complete" selected>Complete uniform/);
+ assert.match(ctx.uniformDailyControl(employee,'2026-12-02'),/value="missing" selected>No uniform/);
+ assert.equal(ctx.uniformDailyControl(employee,'2026-12-04'),'—');
+ const incentives=ctx.monthlyIncentive(employee,'2026-12');
+ assert.equal(incentives.reward,200);assert.equal(incentives.deductions,800);
+});
+test('equipment updates use an admin transaction, validate statuses and avoid duplicate or stale monthly records',async()=>{
+ const cloudSrc=fs.readFileSync(path.join(__dirname,'../firebase-sync.js'),'utf8');
+ const record={name:'Staff',equipmentChecks:{'2026-11':{towel:'complete'},'2026-12':{brush:'complete'}}};
+ let anonymous=false,writes=0;
+ const auth={get currentUser(){return {isAnonymous:anonymous,uid:'admin'}},authStateReady:async()=>{}};
+ const db={doc:p=>({path:p}),runTransaction:async fn=>{
+  let patch;const result=await fn({get:async ref=>({exists:ref.path==='bigguys_employees/e1',data:()=>record}),set:(ref,fields,opts)=>{assert.equal(opts.merge,true);patch=fields;}});
+  if(patch){writes++;Object.assign(record.equipmentChecks,patch.equipmentChecks);}
+  return result;
+ }};
+ const firebase={apps:[{}],firestore:Object.assign(()=>db,{FieldValue:{serverTimestamp:()=>123}}),auth:()=>auth};
+ const window={firebase,BIGGUYS_FIREBASE_CONFIG:{apiKey:'test',authDomain:'test',projectId:'test',appId:'test'}};
+ vm.runInNewContext(cloudSrc,{window,firebase,console,Date});
+ const api=window.BigGuysCloud;
+ const result=await api.saveEquipmentChecklist('e1','2026-12',{chamois:'lost',towel:'missing'},{chamois:'unchecked',towel:'unchecked'});
+ assert.equal(result.brush,'complete');assert.equal(result.chamois,'lost');assert.equal(record.equipmentChecks['2026-11'].towel,'complete');
+ await api.saveEquipmentChecklist('e1','2026-12',{chamois:'complete'},{chamois:'lost'});
+ assert.equal(record.equipmentChecks['2026-12'].chamois,'complete');assert.equal(record.equipmentChecks['2026-12'].towel,'missing');
+ await assert.rejects(api.saveEquipmentChecklist('e1','2026-12',{chamois:'lost'},{chamois:'unchecked'}),/changed/);
+ await assert.rejects(api.saveEquipmentChecklist('e1','2026-12',{chamois:'fake'},{chamois:'complete'}),/Invalid equipment/);
+ anonymous=true;await assert.rejects(api.saveEquipmentChecklist('e1','2026-12',{towel:'complete'},{towel:'missing'}),/Admin authentication/);
+ assert.equal(writes,2);
+});
