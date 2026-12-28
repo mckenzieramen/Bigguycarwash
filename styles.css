@@ -447,7 +447,11 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .incentive-equipment-dialog::backdrop{background:#030b15bb;backdrop-filter:blur(4px)}
 .equipment-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:14px}
 .equipment-dialog-head h2{font-size:20px;margin:0 0 5px}.equipment-dialog-head p{color:#9eb6ca;margin:0;font-size:12px}
-.equipment-dialog-head button{width:32px;height:32px;border:1px solid #35536c;border-radius:8px;background:#152b3b;color:#d9e8f5;font-size:19px;cursor:pointer}
+/* Center the close glyph independently of the global button padding. */
+.equipment-dialog-head .equipment-cancel{display:grid;place-items:center;box-sizing:border-box;flex:0 0 44px;width:44px;height:44px;min-width:44px;padding:0;margin:0;border:1px solid #35536c;border-radius:10px;background:#152b3b;color:#d9e8f5;font-family:Arial,sans-serif;font-size:25px;font-weight:400;line-height:1;text-align:center;box-shadow:none;cursor:pointer}
+.equipment-dialog-head .equipment-cancel:hover:not(:disabled){background:#20394c;border-color:#6887a0;transform:none}
+.equipment-dialog-head .equipment-cancel:focus-visible{outline:2px solid #80b9ff;outline-offset:2px}
+.equipment-dialog-head .equipment-cancel:active:not(:disabled){background:#29485f}
 .equipment-item-list{display:grid;gap:8px}
 .equipment-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,42%);align-items:center;gap:12px;background:#081926;border:1px solid #233d50;border-radius:9px;padding:10px 12px;font-size:13px;font-weight:650}
 .equipment-item select{width:100%;min-width:0;border:1px solid #36536b;border-radius:6px;padding:9px 6px;font-size:12px;background:#0f2639;color:#e3eef8}
