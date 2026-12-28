@@ -170,3 +170,35 @@ test('daily equipment saves verify all items, preserve other dates and block sta
  anonymous=true;await assert.rejects(api.saveDailyEquipmentChecklist('e1','2026-12-03',complete,expected),/Admin authentication/);
  assert.equal(writes,2);
 });
+
+test('mobile attendance cards use the same employee, equipment and uniform actions as desktop and filters use daily checks',()=>{
+ const {ctx,employee}=setup();
+ employee.equipmentDailyChecks={'2026-12-01':{chamois:'lost'}};
+ const second={id:'e2',name:'Other Worker'};
+ const groups=[{key:'early',label:'8 AM – 6 PM',entries:[{employee,index:0},{employee:second,index:1}]}];
+ assert.equal(ctx.attendanceFilteredGroups(groups,'2026-12-01','staff','issue')[0].entries.length,1);
+ assert.equal(ctx.attendanceFilteredGroups(groups,'2026-12-02','staff','issue').length,0);
+ assert.equal(ctx.attendanceFilteredGroups(groups,'2026-12-01','e2','unchecked')[0].entries[0].employee.id,'e2');
+ const render=({employee:e})=>[e.name,ctx.equipmentSummary(e,'2026-12-01'),'<select class="uniform-status"></select>','On time','08:00','18:00','10','8–6','—','₱100','₱0','40%','₱0','₱250','<button class="edit-clock-in">Edit time in</button>'];
+ const mobile=ctx.attendanceMobileCards(groups,render);
+ assert.equal((mobile.match(/attendance-mobile-card" data-employee-index/g)||[]).length,2);
+ assert.match(mobile,/Chamois · lost/);assert.match(mobile,/uniform-status/);assert.match(mobile,/₱250/);assert.match(mobile,/edit-clock-in/);
+ assert.match(html,/id="attendanceEmployeeSearch"/);assert.match(html,/id="attendanceEquipmentFilter"/);assert.match(html,/id="attendanceComplianceConnection"/);
+ const css=fs.readFileSync(path.join(__dirname,'../styles.css'),'utf8');
+ assert.match(css,/@container attendance-workspace \(max-width:720px\)/);
+ assert.match(css,/@container incentive-workspace \(max-width:720px\)/);
+});
+test('uniform patch performs exactly one targeted transaction, preserves history, and refuses stale updates',async()=>{
+ const cloudSrc=fs.readFileSync(path.join(__dirname,'../firebase-sync.js'),'utf8');
+ const record={id:'a1',clockIn:'08:00',uniformStatus:'unchecked',uniformHistory:[]};let reads=0,writes=0,anonymous=false;
+ const auth={get currentUser(){return {uid:'admin',isAnonymous:anonymous}},authStateReady:async()=>{}};
+ const db={doc:path=>({path}),runTransaction:async fn=>fn({get:async ref=>{reads++;assert.equal(ref.path,'bigguys_attendance/a1');return {exists:true,data:()=>record};},update:(ref,patch)=>{writes++;record.uniformStatus=patch.uniformStatus;record.uniformHistory.push(patch.uniformHistory);}})};
+ const firebase={apps:[{}],firestore:Object.assign(()=>db,{FieldValue:{arrayUnion:x=>x,serverTimestamp:()=>123}}),auth:()=>auth};
+ const window={firebase,BIGGUYS_FIREBASE_CONFIG:{apiKey:'test',authDomain:'test',projectId:'test',appId:'test'}};
+ vm.runInNewContext(cloudSrc,{window,firebase,Date,console});const api=window.BigGuysCloud;
+ const saved=await api.saveUniformStatusPatch('a1','complete','unchecked');assert.equal(saved.uniformStatus,'complete');assert.equal(reads,1);assert.equal(writes,1);assert.equal(record.uniformHistory.length,1);
+ await api.saveUniformStatusPatch('a1','complete','complete');assert.equal(writes,1);
+ await assert.rejects(api.saveUniformStatusPatch('a1','missing','unchecked'),/changed/);assert.equal(record.uniformStatus,'complete');
+ anonymous=true;await assert.rejects(api.saveUniformStatusPatch('a1','missing','complete'),/Admin authentication/);
+ assert.match(cloudSrc,/delete record.equipmentDailyChecks/);assert.match(cloudSrc,/delete record.uniformStatus/);
+});

@@ -105,8 +105,8 @@
   }
   async function writeStateRecords(s,includeSchedules=false){
     const batch=db.batch(),stamp=firebase.firestore.FieldValue.serverTimestamp();
-    for(const e of s.employees||[]){if(!e?.id)continue;const record={...e};if(!includeSchedules)delete record.weeklySchedules;batch.set(db.doc(`${C.employees}/${e.id}`),{...record,updatedAt:stamp},{merge:true});}
-    for(const a of s.attendance||[]){if(!a?.id)continue;batch.set(db.doc(`${C.attendance}/${a.id}`),{...a,updatedAt:stamp},{merge:true});}
+    for(const e of s.employees||[]){if(!e?.id)continue;const record={...e};if(!includeSchedules){delete record.weeklySchedules;delete record.equipmentDailyChecks;delete record.equipmentDailyCheckAudit;delete record.equipmentChecks;delete record.equipmentCheckAudit;}batch.set(db.doc(`${C.employees}/${e.id}`),{...record,updatedAt:stamp},{merge:true});}
+    for(const a of s.attendance||[]){if(!a?.id)continue;const record={...a};if(!includeSchedules){delete record.uniformStatus;delete record.uniformHistory;}batch.set(db.doc(`${C.attendance}/${a.id}`),{...record,updatedAt:stamp},{merge:true});}
     for(const sale of s.sales||[]){if(!sale?.id)continue;batch.set(db.doc(`${C.sales}/${sale.id}`),{...sale,updatedAt:stamp},{merge:true});}
     for(const [date,r] of Object.entries(s.dailyReports||{})){batch.set(db.doc(`${C.reports}/${date}`),{...r,date,updatedAt:stamp},{merge:true});}
     for(const [id,vals] of Object.entries(s.faces||{})){const samples=normalizeFaceRecord(vals);if(samples.length)batch.set(db.doc(`${C.faces}/${id}`),{employeeId:id,samples:samples.map(values=>({values})),updatedAtISO:s.faceUpdatedAt?.[id]||new Date().toISOString(),updatedAt:stamp},{merge:true});}
@@ -420,19 +420,24 @@
       return next;
     });
   }
-  async function saveUniformStatus(recordId,value){
-    await initFirebase();
+  async function saveUniformStatusPatch(recordId,value,expected){
+    await initFirebase();await auth.authStateReady?.();
     if(!isAdmin())throw new Error('Admin authentication required.');
-    if(!['unchecked','complete','missing'].includes(value))throw new Error('Invalid uniform status.');
+    if(!recordId||String(recordId).includes('/')||!['unchecked','complete','missing'].includes(value))throw new Error('Invalid uniform status.');
     const ref=db.doc(`${C.attendance}/${recordId}`);
-    await db.runTransaction(async tx=>{
+    return db.runTransaction(async tx=>{
       const snap=await tx.get(ref);
       if(!snap.exists||!snap.data().clockIn)throw new Error('Time In required.');
-      const entry={status:value,by:auth.currentUser.uid,at:new Date().toISOString()};
-      tx.update(ref,{uniformStatus:value,uniformHistory:firebase.firestore.FieldValue.arrayUnion(entry),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      const old=snap.data().uniformStatus||'unchecked';
+      if(expected!==undefined&&old!==expected)throw new Error('Uniform status changed. Review the current status and try again.');
+      if(old!==value){
+        const entry={status:value,by:auth.currentUser.uid,at:new Date().toISOString()};
+        tx.update(ref,{uniformStatus:value,uniformHistory:firebase.firestore.FieldValue.arrayUnion(entry),updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      }
+      return {id:String(recordId),uniformStatus:value};
     });
-    return readCloud();
   }
+  async function saveUniformStatus(recordId,value){await saveUniformStatusPatch(recordId,value);return readCloud();}
   async function saveAttendance(record,snapshot){
     if(!record?.date||record.date<ATTENDANCE_START_DATE)throw new Error('Attendance tracking starts November 3, 2026.');
     await initFirebase();
@@ -545,5 +550,5 @@
   async function adminLogout(){unsubscribers.forEach(fn=>fn&&fn());unsubscribers=[];if(auth)await auth.signOut();readyPromise=null;window.__BIGGUYS_CURRENT_STATE=null;}
   async function getAdminProfilePublic(){return getAdminProfile();}
   async function refreshCloud(){await initFirebase();await ensureAuth(isAdmin()?'admin':'dtr');const next=await readCloud();window.__BIGGUYS_CURRENT_STATE=next;status({ready:true,status:'connected',lastSyncAt:new Date().toISOString(),lastSyncError:null});return next;}
-  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveDailyEquipmentChecklist,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
+  window.BigGuysCloud={configured,isAdmin,ensureAuth,init,refresh:refreshCloud,adminLogin,adminLogout,restoreAdminSession,getAdminProfile:getAdminProfilePublic,push:pushState,reserveEmployeeId,saveEmployee,updateRegularStart,correctClockIn,saveScheduleWeek,deleteScheduleWeek,pruneScheduleWeeks,scheduleQuotaUntil:quotaUntil,deleteEmployee,saveFaceEnrollment,saveSale,submitFaceSale,watchSalesSubmissions,decideSalesSubmission,saveEquipmentChecklist,saveDailyEquipmentChecklist,saveUniformStatusPatch,saveUniformStatus,saveAttendance,saveDailyReport,getStatus:()=>window.BIGGUYS_CLOUD||{configured,ready:false,status:'waiting'}};
 })();

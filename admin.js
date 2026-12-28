@@ -306,11 +306,56 @@ function attendanceShiftGroups(employees,date){
 function groupedAttendanceTable(groups,heads,renderRow){
  return `<div class="table-scroll unified-attendance-scroll" tabindex="0" role="region" aria-label="Attendance by shift"><table class="table unified-attendance-table"><thead><tr>${heads.map(h=>`<th scope="col">${h}</th>`).join("")}</tr></thead>${groups.map(group=>`<tbody class="attendance-shift-body"><tr class="unified-group-row group-${group.key}"><th colspan="${heads.length}" scope="rowgroup"><span class="unified-group-heading"><span class="unified-group-label">${group.label}</span><span class="unified-group-count">${group.entries.length} employee${group.entries.length===1?"":"s"}</span></span></th></tr>${group.entries.length?group.entries.map(entry=>`<tr class="attendance-employee-row" data-employee-index="${entry.index}">${renderRow(entry).map(c=>`<td>${c}</td>`).join("")}</tr>`).join(""):`<tr class="unified-empty-row"><td colspan="${heads.length}">No employees assigned to this shift.</td></tr>`}</tbody>`).join("")}</table></div>`;
 }
+function attendanceMobileCards(groups,renderRow){
+ return `<div class="attendance-mobile-cards">${groups.map(group=>`<section class="attendance-mobile-group group-${group.key}"><div class="attendance-mobile-group-title"><strong>${group.label}</strong><small>${group.entries.length} employee${group.entries.length===1?"":"s"}</small></div>${group.entries.length?group.entries.map(entry=>{
+    const r=renderRow(entry);
+    return `<article class="attendance-mobile-card" data-employee-index="${entry.index}"><div class="mobile-attendance-identity">${r[0]}${r[3]}</div><div class="mobile-attendance-times"><div><span>Time In</span><strong>${r[4]}</strong></div><div><span>Time Out</span><strong>${r[5]}</strong></div><div><span>Hours</span><strong>${r[6]}</strong></div></div><div class="mobile-attendance-checks"><label>Equipment</label>${r[1]}<label>Uniform</label>${r[2]}</div><details class="mobile-attendance-details"><summary>Attendance &amp; pay details</summary><div class="mobile-attendance-detail-grid">${[["Shift",r[7]],["Absence form",r[8]],["Incentive",r[9]],["Sales",r[10]],["Commission %",r[11]],["Commission",r[12]],["Daily pay",r[13]]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join("")}</div>${r[14]!=="—"?`<div class="mobile-attendance-actions">${r[14]}</div>`:""}</details></article>`;
+  }).join(""):'<p class="attendance-mobile-empty">No employees match.</p>'}</section>`).join("")}</div>`;
+}
+function equipmentFilterState(employee,date){
+ const c=dailyEquipment(employee,date);
+ return c.issues.length?"issue":c.checked===6?"complete":"unchecked";
+}
+function attendanceFilteredGroups(groups,date,query="",filter="all"){
+ const needle=String(query).trim().toLowerCase();
+ return groups.map(g=>({...g,entries:g.entries.filter(({employee})=>{
+   return (!needle||String(employee.name||"").toLowerCase().includes(needle)||String(employee.id).toLowerCase().includes(needle))&&(filter==="all"||equipmentFilterState(employee,date)===filter);
+ })})).filter(g=>g.entries.length);
+}
+function complianceSyncLabel(){
+ const cloud=window.BigGuysCloud?.getStatus?.()||{};
+ if(cloud.lastSyncError||cloud.status==="error")return ["error","Firebase sync needs attention"];
+ if(cloud.ready&&cloud.status==="connected")return ["connected","Firebase connected"];
+ return ["pending","Connecting to Firebase"];
+}
+function complianceNotice(message,error=false){
+ const node=$("complianceNotice");if(!node)return;
+ node.textContent=message;node.className="compliance-notice "+(error?"notice-error":"notice-success");node.hidden=false;
+ clearTimeout(complianceNotice.timer);complianceNotice.timer=setTimeout(()=>{node.hidden=true;},3500);
+}
+async function updateUniformFromControl(select,record){
+ const previous=record.uniformStatus||"unchecked",value=select.value;
+ select.disabled=true;
+ try{
+   const saved=await window.BigGuysCloud.saveUniformStatusPatch(record.id,value,previous);
+   const current=state.attendance.find(a=>String(a.id)===String(record.id));
+   if(current)current.uniformStatus=saved.uniformStatus;
+   cacheState();select.dataset.state=saved.uniformStatus;select.dataset.current=saved.uniformStatus;
+   select.blur?.();refresh();renderIncentives();complianceNotice("Uniform status saved");
+ }catch(err){select.value=previous;select.dataset.state=previous;complianceNotice(err?.message||"Uniform status was not saved.",true);}
+ finally{select.disabled=false;}
+}
 function renderAttendanceAdmin(date){
  const target=date||today();
  if(target<ATTENDANCE_START_DATE){$("attendanceTable").innerHTML='<p class="muted">Attendance tracking starts November 3, 2026. No attendance or penalties apply before this date.</p>';return;}
  if($("attendanceDate") && $("attendanceDate").value!==target)$("attendanceDate").value=target;
- const groups=attendanceShiftGroups(state.employees,target);
+ const allGroups=attendanceShiftGroups(state.employees,target);
+ const groups=attendanceFilteredGroups(allGroups,target,$("attendanceEmployeeSearch")?.value||"",$("attendanceEquipmentFilter")?.value||"all");
+ const count=allGroups.flatMap(g=>g.entries).reduce((acc,entry)=>{acc[equipmentFilterState(entry.employee,target)]++;return acc;},{complete:0,issue:0,unchecked:0});
+ const summary=$("attendanceComplianceSummary");
+ if(summary)summary.innerHTML=`<div><span class="compliance-dot dot-complete"></span><strong>${count.complete}</strong><span>Complete</span></div><div><span class="compliance-dot dot-issue"></span><strong>${count.issue}</strong><span>Incomplete</span></div><div><span class="compliance-dot dot-pending"></span><strong>${count.unchecked}</strong><span>Not checked</span></div>`;
+ const connection=$("attendanceComplianceConnection");
+ if(connection){const [tone,label]=complianceSyncLabel();connection.dataset.state=tone;connection.textContent=label;}
  const rowFor=({employee:e,record:a})=>{
    const off=isEmployeeOff(e,target);
    const sales=state.sales.filter(x=>String(x.employeeId)===String(e.id)&&x.date===target).reduce((t,x)=>t+Number(x.amount||0),0);
@@ -324,26 +369,35 @@ function renderAttendanceAdmin(date){
      if(target<today()&&!isBeforeHire(e,target)&&!off&&((a?.autoAbsent&&!a.scheduledSiteId&&!scheduledSiteId(e,target))||(!a&&scheduledSiteId(e,target))))
        action+=` <button type="button" class="small-action confirm-absence" data-id="${e.id}" data-date="${target}">CONFIRM ABSENCE</button>`;
    }
-   const uniform=a?.clockIn?'<select class="uniform-status" aria-label="Uniform compliance">'+[['unchecked','Not checked'],['complete','Complete uniform'],['missing','No uniform']].map(([v,label])=>`<option value="${v}" ${(a.uniformStatus||'unchecked')===v?'selected':''}>${label}</option>`).join('')+'</select>':"—";
+   const uniform=a?.clockIn?'<select class="uniform-status" data-state="'+(["complete","missing"].includes(a.uniformStatus)?a.uniformStatus:"unchecked")+'" aria-label="Uniform compliance">'+[['unchecked','Not checked'],['complete','Complete uniform'],['missing','No uniform']].map(([v,label])=>`<option value="${v}" ${(a.uniformStatus||'unchecked')===v?'selected':''}>${label}</option>`).join('')+'</select>':"—";
    const daily=incentiveForDay(e,target,a,today(),scheduledSiteId(e,target),off);
    const incentive=daily?(daily.kind==="review"?"Review":(daily.adjustment>0?"+":daily.adjustment<0?"−":"")+money(Math.abs(daily.adjustment))):"—";
    const absence=a?.clockIn||off?"—":a?.absenceFormSubmitted||status==="excuse"?"Submitted":a?.absenceConfirmed?"Not submitted":"Pending review";
    return [`<div class="attendance-identity"><strong>${benefitText(e.name)}</strong><small>${benefitText(e.id)}</small></div>`,equipmentSummary(e,target,true),uniform,statusBadge(status),a?.clockIn||"—",a?.clockOut||"—",dtrHours(a),employeeShiftLabel(e,target,a),absence,incentive,money(sales),`${Math.round(rate*100)}%`,money(commissionFor(e,target)),money(pay(e,target)),action];
  };
- $("attendanceTable").innerHTML=groupedAttendanceTable(groups,["Employee","Equipment","Uniform","Status","Time In","Time Out","Hours","Assigned shift","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor);
+ const attendanceHost=$("attendanceTable");
+ const markup=groups.length?groupedAttendanceTable(groups,["Employee","Equipment","Uniform","Status","Time In","Time Out","Hours","Assigned shift","Absence form","Incentive","Sales","Commission %","Commission","Daily Pay","Action"],rowFor)+attendanceMobileCards(groups,rowFor):'<div class="compliance-empty"><strong>No employees match your filters.</strong><span>Change the search or equipment status to see more employees.</span></div>';
+ if(attendanceHost.dataset.complianceMarkup!==markup){
+   const openCards=new Set([...attendanceHost.querySelectorAll(".attendance-mobile-card details[open]")].map(d=>d.closest("[data-employee-index]").dataset.employeeIndex));
+   const scroll=attendanceHost.querySelector(".unified-attendance-scroll"),sameDate=attendanceHost.dataset.complianceDate===target,top=sameDate?(scroll?.scrollTop||0):0,left=sameDate?(scroll?.scrollLeft||0):0;
+   attendanceHost.innerHTML=markup;attendanceHost.dataset.complianceMarkup=markup;attendanceHost.dataset.complianceDate=target;
+   const next=attendanceHost.querySelector(".unified-attendance-scroll");if(next){next.scrollTop=top;next.scrollLeft=left;}
+   if(sameDate)attendanceHost.querySelectorAll(".attendance-mobile-card details").forEach(d=>{d.open=openCards.has(d.closest("[data-employee-index]").dataset.employeeIndex);});
+ }
+
  $("attendanceTable").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,target));
  document.querySelectorAll(".mark-excuse").forEach(btn=>btn.onclick=()=>markEmployeeExcuse(btn.dataset.id,btn.dataset.date));
  document.querySelectorAll(".confirm-absence").forEach(btn=>btn.onclick=()=>confirmEmployeeAbsence(btn.dataset.id,btn.dataset.date));
- $("attendanceTable").querySelectorAll(".attendance-employee-row").forEach(row=>{
+ $("attendanceTable").querySelectorAll("[data-employee-index]").forEach(row=>{
    const uniform=row.querySelector(".uniform-status");
-   if(uniform){uniform.onchange=async()=>{const employee=state.employees[Number(row.dataset.employeeIndex)];const record=employee&&attendanceForEmployeeDate(employee.id,target);if(!record)return;uniform.disabled=true;try{state=await window.BigGuysCloud.saveUniformStatus(record.id,uniform.value);cacheState();refresh();}catch(err){uniform.value=record.uniformStatus||"unchecked";alert(err?.message||"Unable to save uniform status.");}finally{uniform.disabled=false;}};}
+   if(uniform){uniform.onchange=()=>{const employee=state.employees[Number(row.dataset.employeeIndex)];const record=employee&&attendanceForEmployeeDate(employee.id,target);if(record)updateUniformFromControl(uniform,record);};}
    const button=row.querySelector(".edit-clock-in");
    if(!button)return;
    const employee=state.employees[Number(row.dataset.employeeIndex)];
    if(!employee)return;
    const record=attendanceForEmployeeDate(employee.id,target);
    button.onclick=()=>openAdminTimeEditor(employee,record);
-   if(record.clockInEditReason){
+   if(record.clockInEditReason&&!row.querySelector(".time-in-edit-note")){
      const note=document.createElement("small");
      note.className="time-in-edit-note";
      note.textContent="Correction reason: "+record.clockInEditReason;
@@ -1602,7 +1656,7 @@ function dailyEquipment(employee,date){
 }
 function equipmentSummary(employee,date,compact=false){
  const check=dailyEquipment(employee,date);
- const future=date>today()||isBeforeHire(employee,date);
+ const future=date>today()||date<ATTENDANCE_START_DATE||isBeforeHire(employee,date);
  const tone=check.issues.length?"issue":check.checked===6?"ok":"pending";
  const label=check.issues.length?check.issues.length+" incomplete":check.checked===6?"All 6 complete":"Mark equipment";
  const detail=check.issues.length?check.issues.map(i=>i.label+" · "+i.status).join(", "):check.checked===6?"Checked":"Not checked";
@@ -1622,19 +1676,24 @@ function uniformDailyControl(employee,date){
  const record=attendanceForEmployeeDate(employee.id,date);
  if(!record?.id||!isWorkedAttendance(record))return "—";
  const value=["complete","missing"].includes(record.uniformStatus)?record.uniformStatus:"unchecked";
- return `<select class="incentive-uniform-select" data-record-id="${benefitText(record.id)}" data-current="${value}" aria-label="Uniform status for ${benefitText(employee.name)} on ${date}">${[["unchecked","Not checked"],["complete","Complete uniform"],["missing","No uniform"]].map(([v,label])=>`<option value="${v}"${v===value?" selected":""}>${label}</option>`).join("")}</select>`;
+ return `<select class="incentive-uniform-select" data-record-id="${benefitText(record.id)}" data-current="${value}" data-state="${value}" aria-label="Uniform status for ${benefitText(employee.name)} on ${date}">${[["unchecked","Not checked"],["complete","Complete uniform"],["missing","No uniform"]].map(([v,label])=>`<option value="${v}"${v===value?" selected":""}>${label}</option>`).join("")}</select>`;
 }
 function openEquipmentChecklist(employeeId,date){
  const employee=state.employees.find(e=>String(e.id)===String(employeeId));
- if(!employee||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today()||isBeforeHire(employee,date))return;
+ if(!employee||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today()||date<ATTENDANCE_START_DATE||isBeforeHire(employee,date))return;
  if($("incentiveEquipmentDialog"))return;
  const initial=dailyEquipment(employee,date).items;
  const dialog=document.createElement("dialog");dialog.id="incentiveEquipmentDialog";dialog.className="incentive-equipment-dialog daily-equipment-dialog";
  dialog.setAttribute("aria-labelledby","equipmentChecklistTitle");
- dialog.innerHTML=`<form><div class="equipment-dialog-head"><div><h2 id="equipmentChecklistTitle">Daily equipment check</h2><p>${benefitText(employee.name)} · ${date}</p></div><button type="button" class="equipment-cancel" aria-label="Close">×</button></div><p class="equipment-dialog-note">Mark only incomplete items. Unmarked items will be saved as complete.</p><div class="equipment-item-list">${initial.map(i=>{const incomplete=["incomplete","missing","lost"].includes(i.status);return `<div class="equipment-item equipment-daily-item${incomplete?" flagged":""}"><label class="equipment-item-check"><input type="checkbox" name="${i.key}" ${incomplete?"checked":""}><span>${benefitText(i.label)}</span></label><select name="${i.key}Reason" aria-label="${benefitText(i.label)} condition" ${incomplete?"":"disabled"}><option value="incomplete"${i.status==="incomplete"?" selected":""}>Incomplete</option><option value="missing"${i.status==="missing"?" selected":""}>Missing</option><option value="lost"${i.status==="lost"?" selected":""}>Lost</option></select></div>`;}).join("")}</div><p class="equipment-dialog-error" role="status" hidden></p><div class="equipment-dialog-actions"><button type="button" class="equipment-cancel">Cancel</button><button type="submit" class="small-action equipment-save">Save daily check</button></div></form>`;
+ dialog.innerHTML=`<form><div class="equipment-dialog-head"><div><h2 id="equipmentChecklistTitle">Daily equipment check</h2><p>${benefitText(employee.name)} · ${date}</p></div><button type="button" class="equipment-cancel" aria-label="Close">×</button></div><p class="equipment-dialog-note">Mark only incomplete items. Unmarked items will be saved as complete.</p><div class="equipment-dialog-progress" aria-live="polite"></div><div class="equipment-item-list">${initial.map(i=>{const incomplete=["incomplete","missing","lost"].includes(i.status);return `<div class="equipment-item equipment-daily-item${incomplete?" flagged":""}"><label class="equipment-item-check"><input type="checkbox" name="${i.key}" ${incomplete?"checked":""}><span>${benefitText(i.label)}</span></label><select name="${i.key}Reason" aria-label="${benefitText(i.label)} condition" ${incomplete?"":"disabled"}><option value="incomplete"${i.status==="incomplete"?" selected":""}>Incomplete</option><option value="missing"${i.status==="missing"?" selected":""}>Missing</option><option value="lost"${i.status==="lost"?" selected":""}>Lost</option></select></div>`;}).join("")}</div><p class="equipment-dialog-error" role="status" hidden></p><div class="equipment-dialog-actions"><button type="button" class="equipment-cancel">Cancel</button><button type="submit" class="small-action equipment-save">Save daily check</button></div></form>`;
  document.body.append(dialog);
  dialog.querySelectorAll(".equipment-cancel").forEach(btn=>btn.onclick=()=>dialog.close());
- dialog.querySelectorAll('input[type="checkbox"]').forEach(box=>box.onchange=()=>{const field=dialog.querySelector(`select[name="${box.name}Reason"]`);field.disabled=!box.checked;box.closest(".equipment-daily-item").classList.toggle("flagged",box.checked);});
+ const updateProgress=()=>{
+   const flagged=dialog.querySelectorAll('input[type="checkbox"]:checked').length;
+   dialog.querySelector(".equipment-dialog-progress").innerHTML=`<span><strong>${6-flagged}/6</strong> complete when saved</span><span class="${flagged?"progress-flagged":""}">${flagged} flagged</span>`;
+ };
+ dialog.querySelectorAll('input[type="checkbox"]').forEach(box=>box.onchange=()=>{const field=dialog.querySelector(`select[name="${box.name}Reason"]`);field.disabled=!box.checked;box.closest(".equipment-daily-item").classList.toggle("flagged",box.checked);updateProgress();});
+ updateProgress();
  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
  let saving=false;
  dialog.addEventListener("cancel",ev=>{if(saving)ev.preventDefault();});
@@ -1649,7 +1708,7 @@ function openEquipmentChecklist(employeeId,date){
      const saved=await window.BigGuysCloud.saveDailyEquipmentChecklist(employeeId,date,changes,expected);
      const current=state.employees.find(e=>String(e.id)===String(employeeId));
      if(current){current.equipmentDailyChecks={...(current.equipmentDailyChecks||{}),[date]:saved};cacheState();}
-     dialog.close();refresh();renderIncentives();
+     dialog.close();refresh();renderIncentives();complianceNotice("Daily equipment check saved");
    }catch(err){error.textContent=err?.message||"Unable to save equipment checklist.";error.hidden=false;}
    finally{saving=false;submit.disabled=false;submit.textContent="Save daily check";dialog.querySelectorAll("input,.equipment-cancel").forEach(el=>el.disabled=false);dialog.querySelectorAll("select").forEach(el=>{el.disabled=!el.closest(".equipment-daily-item").querySelector("input").checked;});}
  };
@@ -1678,6 +1737,12 @@ function renderBenefitTable(id,markup,context){
  host.dataset.tableContext=context;
  host.scrollTop=top;host.scrollLeft=left;
 }
+function incentiveMobileCards(rows,month){
+ return `<div class="incentive-mobile-cards">${rows.map(r=>`<article class="incentive-mobile-card"><div class="incentive-mobile-heading"><div class="attendance-identity"><strong>${benefitText(r.employee.name)}</strong><small>${benefitText(r.employee.id)}</small></div><div class="incentive-mobile-balance"><span>Net incentive</span><strong>${money(r.balance)}</strong></div></div><div class="incentive-mobile-metrics"><div><span>Earned</span><strong>${money(r.reward)}</strong></div><div><span>Adjustments</span><strong>−${money(r.deductions)}</strong></div><div><span>Review</span><strong>${r.review}</strong></div></div><div class="incentive-mobile-controls">${equipmentMonthSummary(r.employee,month)}${uniformSummary(r.employee,month)}</div><details class="mobile-attendance-details"><summary>Attendance breakdown</summary><div class="mobile-attendance-detail-grid">${[["On time / early",r.earned],["Late",r.late],["Absent, no form",r.absent],["Excused",r.excused]].map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join("")}</div></details></article>`).join("")||'<p class="muted">No employee records yet.</p>'}</div>`;
+}
+function incentiveDailyMobileCards(detail){
+ return `<div class="incentive-mobile-cards">${detail.map(r=>`<article class="incentive-mobile-card incentive-daily-card"><div class="incentive-mobile-heading"><div class="attendance-identity"><strong>${r[1]}</strong><small>${r[0]}</small></div><div class="incentive-mobile-balance"><span>Adjustment</span><strong>${r[3]}</strong></div></div><p class="daily-review-text">${benefitText(r[2])}</p><div class="mobile-attendance-checks"><label>Equipment</label>${r[5]}<label>Uniform</label>${r[4]}</div></article>`).join("")||'<p class="muted">No daily records for this filter.</p>'}</div>`;
+}
 function renderIncentives(){
  const month=$( "incentiveMonth")?.value||today().slice(0,7);
  if(!$( "incentiveSummary"))return;
@@ -1686,7 +1751,7 @@ function renderIncentives(){
  const rows=state.employees.map(e=>monthlyIncentive(e,month));
  const total=key=>rows.reduce((sum,r)=>sum+r[key],0);
  $("incentiveSummary").innerHTML=`<div><span>Earned rewards</span><b>${money(total("reward"))}</b></div><div><span>Attendance adjustments</span><b>−${money(total("deductions"))}</b></div><div><span>Net incentive</span><b>${money(total("balance"))}</b></div><div><span>Dates to review</span><b>${total("review")}</b></div>`;
- renderBenefitTable("incentiveTable",table(rows.map(r=>[benefitText(r.employee.name),equipmentMonthSummary(r.employee,month),uniformSummary(r.employee,month),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","Daily equipment","Daily uniform","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"]),month);
+ renderBenefitTable("incentiveTable",table(rows.map(r=>[benefitText(r.employee.name),equipmentMonthSummary(r.employee,month),uniformSummary(r.employee,month),r.earned,r.late,r.absent,r.excused,money(r.reward),"−"+money(r.deductions),money(r.balance),r.review]),["Employee","Daily equipment","Daily uniform","On time / early","Late","Absent, no form","Excused","Earned","Adjustments","Net incentive","Review"])+incentiveMobileCards(rows,month),month);
  $("incentiveTable").querySelectorAll(".uniform-review-btn").forEach(btn=>btn.onclick=()=>{
    $("incentiveEmployee").value=btn.dataset.employeeId;renderIncentives();$("incentiveDetail")?.scrollIntoView({behavior:"smooth",block:"nearest"});
  });
@@ -1698,14 +1763,11 @@ function renderIncentives(){
    return [...byDate.values()].map(d=>[d.date,benefitText(r.employee.name),d.status,d.adjustment<0?"−"+money(-d.adjustment):d.adjustment>0?"+"+money(d.adjustment):money(0),uniformDailyControl(r.employee,d.date),equipmentSummary(r.employee,d.date)]);
  });
  detail.sort((a,b)=>a[0].localeCompare(b[0])||a[1].localeCompare(b[1]));
- renderBenefitTable("incentiveDetail",table(detail,["Date","Employee","Attendance / review","Incentive adjustment","Uniform status","Daily equipment"]),JSON.stringify([month,selected]));
+ renderBenefitTable("incentiveDetail",table(detail,["Date","Employee","Attendance / review","Incentive adjustment","Uniform status","Daily equipment"])+incentiveDailyMobileCards(detail),JSON.stringify([month,selected]));
  $("incentiveDetail").querySelectorAll(".equipment-check-btn").forEach(btn=>btn.onclick=()=>openEquipmentChecklist(btn.dataset.employeeId,btn.dataset.equipmentDate));
- $("incentiveDetail").querySelectorAll(".incentive-uniform-select").forEach(select=>select.onchange=async()=>{
-   const previous=select.dataset.current;
-   select.disabled=true;
-   try{state=await window.BigGuysCloud.saveUniformStatus(select.dataset.recordId,select.value);cacheState();refresh();renderIncentives();}
-   catch(err){select.value=previous;alert(err?.message||"Unable to save uniform status.");}
-   finally{select.disabled=false;}
+ $("incentiveDetail").querySelectorAll(".incentive-uniform-select").forEach(select=>select.onchange=()=>{
+   const record=state.attendance.find(a=>String(a.id)===String(select.dataset.recordId));
+   if(record)updateUniformFromControl(select,record);
  });
 }
 function annualThirteenth(employee,year,asOf=today()){
@@ -1998,6 +2060,8 @@ $("thirteenthYear")?.addEventListener("change",renderThirteenth);
 $("thirteenthEmployee")?.addEventListener("change",renderThirteenth);
 $("salesViewDate")?.addEventListener("change",()=>renderSalesPage("daily"));
 $("attendanceDate")?.addEventListener("change",()=>renderAttendanceAdmin(attendanceDateValue()));
+$("attendanceEmployeeSearch")?.addEventListener("input",()=>renderAttendanceAdmin(attendanceDateValue()));
+$("attendanceEquipmentFilter")?.addEventListener("change",()=>renderAttendanceAdmin(attendanceDateValue()));
 $("scheduleWeekOf")?.addEventListener("change",()=>{
  const previous=state.scheduleWeekOf||$("scheduleWeekOf")?.value||today();
  if(scheduleMode==="create" && $("scheduleRoster")) captureCurrentScheduleDraft(previous);

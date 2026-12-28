@@ -501,3 +501,107 @@ input,select{width:100%;padding:12px 13px;border-radius:10px;border:1px solid #2
 .equipment-daily-item select:disabled{opacity:.35}
 .equipment-dialog-actions .equipment-save{min-height:40px;padding:10px 16px}
 @media(max-width:700px){#attendanceTable .unified-attendance-table thead th:first-child,#attendanceTable .attendance-employee-row>td:first-child{min-width:116px;width:116px}#attendanceTable .attendance-employee-row td{padding:9px 8px;font-size:11px}.equipment-status-control{min-width:135px;max-width:182px}.equipment-status-copy small{font-size:10px}.daily-equipment-dialog{padding:17px}.equipment-daily-item{padding:10px;gap:8px}.equipment-item-check{gap:9px}.equipment-daily-item select{max-width:108px;min-width:96px}.equipment-dialog-actions button{min-height:42px}.unified-attendance-table .unified-group-heading{gap:8px;left:8px}.unified-attendance-table .unified-group-heading .unified-group-label{font-size:12px}}
+
+/* Compliance workspaces — responsive by actual available content width,
+   with the same controls and data in compact desktop rows or mobile cards. */
+#attendanceTable{container:attendance-workspace / inline-size}
+#incentiveTable,#incentiveDetail{container:incentive-workspace / inline-size}
+.attendance-mobile-cards,.incentive-mobile-cards{display:none}
+.attendance-compliance-toolbar{margin:16px 0 14px;padding:14px;border:1px solid #2a4357;border-radius:13px;background:linear-gradient(145deg,#10283a,#0a1927);display:grid;gap:14px}
+.compliance-toolbar-top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.compliance-connection{font-size:11px;font-weight:700;color:#a7bdce;display:inline-flex;align-items:center;gap:6px}
+.compliance-connection::before{content:"";width:7px;height:7px;background:#d3ae69;border-radius:50%;flex:none}
+.compliance-connection[data-state="connected"]{color:#96e3b9}.compliance-connection[data-state="connected"]::before{background:#5cdb9b}
+.compliance-connection[data-state="error"]{color:#ffc3b9}.compliance-connection[data-state="error"]::before{background:#eb8d80}
+.attendance-compliance-summary{display:flex;flex-wrap:wrap;gap:8px}
+.attendance-compliance-summary>div{display:flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid #2d465a;background:#0a1b2a;border-radius:8px;font-size:11px;color:#abc2d4}
+.attendance-compliance-summary strong{font-size:13px;color:#f2f8ff;font-variant-numeric:tabular-nums}
+.compliance-dot{width:7px;height:7px;border-radius:50%;background:#8c9fb1}
+.compliance-dot.dot-complete{background:#69d5a2}.compliance-dot.dot-issue{background:#f39d8f}
+.compliance-filter-row{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:10px}
+.compliance-filter-row label{display:flex;flex-direction:column;min-width:0;gap:5px;color:#9fb9ce;font-size:11px;font-weight:650}
+.compliance-filter-row input,.compliance-filter-row select{width:100%;min-width:0;box-sizing:border-box;height:42px;min-height:42px;background:#071725;border:1px solid #36536b;border-radius:9px;color:#edf6fc;font:inherit;font-size:13px;padding:9px 11px;color-scheme:dark}
+.compliance-filter-row input:focus,.compliance-filter-row select:focus{outline:2px solid #78b9eb;outline-offset:1px}
+.compliance-empty{display:grid;gap:6px;padding:24px;text-align:center;border:1px dashed #36536b;border-radius:12px;background:#091b2c;color:#dcecf7}.compliance-empty span{color:#a5b9cb;font-size:12px}
+.compliance-notice{position:fixed;z-index:100100;right:20px;bottom:20px;max-width:min(380px,calc(100vw - 40px));padding:13px 18px;border:1px solid #448665;border-radius:12px;background:#153929;color:#d8f7e6;font-size:13px;font-weight:700;box-shadow:0 14px 36px #0007}
+.compliance-notice.notice-error{border-color:#985e58;background:#41292d;color:#ffe2dc}
+.compliance-notice[hidden]{display:none!important}
+#attendanceTable .unified-attendance-table thead th{font-size:12px;font-weight:700;letter-spacing:.05px;padding:13px 12px}
+#attendanceTable .uniform-status,.incentive-uniform-select{height:40px;min-width:140px;padding:8px 10px;border-radius:8px;font-size:12px}
+.uniform-status[data-state="complete"],.incentive-uniform-select[data-state="complete"]{background:#102e29;border-color:#337759;color:#9de6bd}
+.uniform-status[data-state="missing"],.incentive-uniform-select[data-state="missing"]{background:#372628;border-color:#975951;color:#ffd2ca}
+#attendanceTable .equipment-status-control,.incentive-mobile-cards .equipment-status-control{min-height:47px;padding:10px 11px}
+.equipment-status-copy strong{font-size:12px}.equipment-status-copy small{font-size:11px}
+.attendance-mobile-cards,.incentive-mobile-cards{min-width:0}
+.attendance-mobile-group{min-width:0;margin:0 0 18px}
+.attendance-mobile-group-title{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #355c78;border-radius:10px;background:#13364f;padding:11px 13px;margin-bottom:10px;color:#e7f3fc}
+.attendance-mobile-group.group-late .attendance-mobile-group-title{background:#303456;border-color:#625f95}
+.attendance-mobile-group.group-off .attendance-mobile-group-title,.attendance-mobile-group.group-unassigned .attendance-mobile-group-title,.attendance-mobile-group.group-legacy .attendance-mobile-group-title{background:#273745;border-color:#465d70}
+.attendance-mobile-group-title strong{font-size:13px}.attendance-mobile-group-title small{font-size:11px;color:#c7d9e6}
+.attendance-mobile-card,.incentive-mobile-card{display:grid;min-width:0;gap:13px;margin-bottom:10px;padding:15px;border:1px solid #2b4357;border-radius:14px;background:linear-gradient(155deg,#102638,#0a1927 76%);box-shadow:0 6px 15px #0002}
+.mobile-attendance-identity,.incentive-mobile-heading{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;min-width:0}
+.mobile-attendance-identity .attendance-identity,.incentive-mobile-heading .attendance-identity{min-width:0;flex:1}
+.attendance-mobile-card .attendance-identity strong,.incentive-mobile-card .attendance-identity strong{font-size:15px;overflow-wrap:anywhere}
+.attendance-mobile-card .attendance-identity small,.incentive-mobile-card .attendance-identity small{font-size:11px;color:#a0b7c8}
+.mobile-attendance-times,.incentive-mobile-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:9px;border:1px solid #243e52;border-radius:9px;background:#081a29}
+.mobile-attendance-times>div,.incentive-mobile-metrics>div,.mobile-attendance-detail-grid>div{display:grid;gap:5px;min-width:0}
+.mobile-attendance-times span,.incentive-mobile-metrics span,.mobile-attendance-detail-grid span,.incentive-mobile-balance span{font-size:11px;color:#9eb7cc;line-height:1.3}
+.mobile-attendance-times strong,.incentive-mobile-metrics strong,.mobile-attendance-detail-grid strong{font-size:13px;color:#f0f7fd;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.mobile-attendance-checks{display:grid;grid-template-columns:1fr;gap:6px;min-width:0}
+.mobile-attendance-checks label{color:#a8c1d5;font-size:11px;font-weight:650;margin-top:3px}
+.mobile-attendance-checks .equipment-status-control,.mobile-attendance-checks select{width:100%;max-width:none;min-width:0;min-height:44px;font-size:13px}
+.mobile-attendance-checks .equipment-status-copy strong{font-size:13px}.mobile-attendance-checks .equipment-status-copy small{font-size:11px}
+.mobile-attendance-details{border-top:1px solid #2b4357;padding-top:10px;min-width:0}
+.mobile-attendance-details summary{cursor:pointer;color:#b8d6ec;font-size:12px;font-weight:650;min-height:35px;padding:7px 0;outline-offset:3px}
+.mobile-attendance-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;padding:10px 0}
+.mobile-attendance-actions{display:flex;gap:7px;flex-wrap:wrap}
+.mobile-attendance-actions button{min-height:42px;padding:8px 11px;font-size:11px;white-space:normal}
+.incentive-mobile-balance{display:grid;gap:4px;text-align:right;min-width:0}
+.incentive-mobile-balance strong{color:#c7f0dc;font-size:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.incentive-mobile-controls{display:grid;grid-template-columns:1fr;gap:8px}
+.incentive-mobile-controls .equipment-status-control{max-width:none;width:100%}
+.incentive-mobile-controls .incentive-check-cell{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px}
+.incentive-mobile-controls .uniform-review-btn{min-height:40px}
+.daily-review-text{color:#b9d1e3;font-size:12px;margin:0}
+.attendance-mobile-empty{font-size:12px;color:#92aabd;text-align:center;padding:16px}
+.daily-equipment-dialog{padding:22px;max-height:calc(100dvh - 32px)}
+.daily-equipment-dialog .equipment-dialog-note{font-size:13px;color:#c2d4e2;line-height:1.55}
+.daily-equipment-dialog .equipment-item-check{min-height:44px;gap:11px}
+.daily-equipment-dialog .equipment-item-check input[type="checkbox"]{width:22px;height:22px;min-width:22px}
+.daily-equipment-dialog .equipment-daily-item select{height:42px;font-size:13px}
+.daily-equipment-dialog .equipment-dialog-actions button{min-height:44px;font-size:13px}
+@container attendance-workspace (max-width:720px){
+ #attendanceTable .unified-attendance-scroll{display:none}
+ #attendanceTable .attendance-mobile-cards{display:block}
+}
+@container incentive-workspace (max-width:720px){
+ #incentiveTable>.table,#incentiveDetail>.table{display:none}
+ .incentive-mobile-cards{display:block;padding:8px}
+}
+@media(max-width:760px){
+ .attendance-compliance-toolbar{padding:12px;gap:11px}
+ .compliance-toolbar-top{align-items:flex-start;flex-direction:column}
+ .attendance-compliance-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%}
+ .attendance-compliance-summary>div{padding:8px 6px;justify-content:center;flex-wrap:wrap}
+ .attendance-compliance-summary>div span:last-child{flex-basis:100%;text-align:center;font-size:10px}
+ .compliance-filter-row{grid-template-columns:1fr}
+ .compliance-filter-row input,.compliance-filter-row select{font-size:16px}
+ #attendanceTable .unified-attendance-scroll{display:none}
+ .attendance-mobile-cards,.incentive-mobile-cards{display:block}
+ #incentiveTable>.table,#incentiveDetail>.table{display:none}
+ #incentiveTable,#incentiveDetail{max-height:none;overflow:visible;border:0}
+ .incentive-mobile-cards{padding:0}
+ #attendance .card.inner,#incentives .card.inner{padding:12px;box-sizing:border-box;min-width:0}
+ #attendance .card-heading input[type="date"]{width:100%;min-height:44px;font-size:16px}
+ .mobile-attendance-checks select,.daily-equipment-dialog select{font-size:16px}
+ .daily-equipment-dialog{width:calc(100% - 16px);max-width:480px;padding:16px;border-radius:16px}
+ .daily-equipment-dialog .equipment-dialog-head h2{font-size:19px}
+ .daily-equipment-dialog .equipment-daily-item{padding:8px 9px;gap:7px}
+ .daily-equipment-dialog .equipment-daily-item select{max-width:114px;min-width:104px}
+ .daily-equipment-dialog .equipment-item-check span{font-size:13px}
+ .daily-equipment-dialog .equipment-dialog-actions{display:grid;grid-template-columns:1fr 1.5fr}
+ .compliance-notice{bottom:12px;right:12px;max-width:calc(100vw - 24px)}
+}
+@media(prefers-reduced-motion:reduce){.equipment-status-control{transition:none}}
+.equipment-dialog-progress{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;background:#091e29;border:1px solid #365467;border-radius:9px;color:#a5c2d5;font-size:12px}
+.equipment-dialog-progress strong{color:#a0e8c0;font-size:15px}.equipment-dialog-progress .progress-flagged{color:#ffc4ac;font-weight:700}
