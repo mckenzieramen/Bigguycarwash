@@ -162,7 +162,11 @@ function updateEmployeeIdPreview(){
  const input=$("empId");
  if(input)input.value=date?nextEmployeeId(date):"";
 }
-const baseRate=t=>t==="full"?250:t==="semi"?200:150;
+// Keep historical employment types for previously recorded payroll. New policy
+// starts on the next work date; do not recalculate completed historical days.
+const COMMISSION_ONLY_FROM="2026-12-29";
+const baseRate=t=>t==="commission"?0:t==="full"?250:t==="semi"?200:150;
+const payrollBasis=(employee,date)=>date>=COMMISSION_ONLY_FROM||employee.type==="commission"?"Commission only":"Historical minimum / commission";
 const commRate=s=>{const v=String(s||"awol").toLowerCase().replace(/[\s_-]+/g,"");if(v==="late")return .35;if(v==="awol"||v==="absent")return .30;return .40;};
 function table(rows,heads){if(!rows.length)return'<p class="muted">No records yet.</p>';return`<table class="table"><thead><tr>${heads.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`}
 function isWorkedAttendance(a){return !!(a&&a.clockIn&&a.status&&! ["absent","awol","off","excuse"].includes(String(a.status).toLowerCase()));}
@@ -171,7 +175,7 @@ function pay(emp,date){
  if(!isWorkedAttendance(a))return 0;
  const sales=state.sales.filter(x=>String(x.employeeId)===String(emp.id)&&x.date===date).reduce((t,x)=>t+Number(x.amount||0),0);
  const rate=effectiveCommissionRate(emp,date,a.status),commission=sales*rate;
- if(previousDayPenaltyApplies(emp,date)||String(a.status).toLowerCase()==="late")return commission;
+ if(payrollBasis(emp,date)==="Commission only"||previousDayPenaltyApplies(emp,date)||String(a.status).toLowerCase()==="late")return commission;
  return Math.max(baseRate(emp.type),commission);
 }
 function commissionFor(emp,date){
@@ -243,7 +247,7 @@ function refreshRightPanel(){
  }
  const a=records[0],e=capturedEmployee|| (a?state.employees.find(x=>x.id===a.employeeId):state.employees[0]);
  const title=$("rightStatusTitle"),text=$("rightStatusText"),notice=$("rightNoticeTitle"),noticeText=$("rightNoticeText");
- if(e){const attendance=a&&a.employeeId===e.id?a:attendanceForEmployeeDate(e.id,d);$("rightEmployeeId").textContent=e.id;$("rightEmployeeType").textContent=e.type==="full"?"Full Time":e.type==="semi"?"Semi Full Time":"Part Time";$("rightSchedule").textContent=employeeShiftLabel(e,d,attendance);$("rightClockIn").textContent=attendance?.clockIn||"—";const st=attendance?.status||"AWOL";title.textContent=attendance?"Attendance Recorded":"Ready for Attendance";text.textContent=attendance?`${e.name} is marked ${st.toUpperCase()}.`:`Latest employee: ${e.name}.`;notice.textContent=attendance?.clockOut?"Clock-out Recorded":attendance?"Clock In Successful!":"Attendance Status";noticeText.textContent=attendance?.clockOut?"Clock-out recorded successfully.":attendance?`${st==="early"?"Early arrival recorded.":st==="late"?"Late arrival recorded.":"You are on time."}`:"No attendance action recorded yet.";}else{$("rightEmployeeId").textContent="—";$('rightEmployeeType').textContent="—";$('rightSchedule').textContent="—";$('rightClockIn').textContent="—";title.textContent="Ready for Attendance";text.textContent="Add an employee to begin tracking attendance.";notice.textContent="Attendance Status";noticeText.textContent="No employee records yet.";}
+ if(e){const attendance=a&&a.employeeId===e.id?a:attendanceForEmployeeDate(e.id,d);$("rightEmployeeId").textContent=e.id;$("rightEmployeeType").textContent=payrollBasis(e,d);$("rightSchedule").textContent=employeeShiftLabel(e,d,attendance);$("rightClockIn").textContent=attendance?.clockIn||"—";const st=attendance?.status||"AWOL";title.textContent=attendance?"Attendance Recorded":"Ready for Attendance";text.textContent=attendance?`${e.name} is marked ${st.toUpperCase()}.`:`Latest employee: ${e.name}.`;notice.textContent=attendance?.clockOut?"Clock-out Recorded":attendance?"Clock In Successful!":"Attendance Status";noticeText.textContent=attendance?.clockOut?"Clock-out recorded successfully.":attendance?`${st==="early"?"Early arrival recorded.":st==="late"?"Late arrival recorded.":"You are on time."}`:"No attendance action recorded yet.";}else{$("rightEmployeeId").textContent="—";$('rightEmployeeType').textContent="—";$('rightSchedule').textContent="—";$('rightClockIn').textContent="—";title.textContent="Ready for Attendance";text.textContent="Add an employee to begin tracking attendance.";notice.textContent="Attendance Status";noticeText.textContent="No employee records yet.";}
 }
 
 function wrapTableScroll(id){
@@ -1139,9 +1143,9 @@ function refresh(){
  if($("employeeTotal"))$("employeeTotal").textContent=state.employees.length;
  if($("payrollTotal"))$("payrollTotal").textContent=money(state.employees.reduce((t,e)=>t+pay(e,d),0));
  const attendanceGroups=attendanceShiftGroups(state.employees,d);
- $("overviewAttendance").innerHTML=groupedAttendanceTable(attendanceGroups,["#","Employee","Type","Shift","Clock In","Status","Sales","Commission","Daily Pay"],({employee:e,record:a,index:i})=>{const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,e.type,employeeShiftLabel(e,d,a),a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
+ $("overviewAttendance").innerHTML=groupedAttendanceTable(attendanceGroups,["#","Employee","Shift","Clock In","Status","Sales","Commission","Daily Pay"],({employee:e,record:a,index:i})=>{const sales=state.sales.filter(x=>x.employeeId===e.id&&x.date===d).reduce((t,x)=>t+Number(x.amount||0),0);return[i+1,e.name,employeeShiftLabel(e,d,a),a?.clockIn||"—",statusBadge(displayedAttendanceStatus(e,d,a)),money(sales),money(sales*effectiveCommissionRate(e,d,a?.status||"awol")),money(pay(e,d))]});
  renderAttendanceAdmin(attendanceDateValue());
- $("employeeTable").innerHTML=table(state.employees.map(e=>[e.id,e.name,e.type,window.BigGuysShifts.defaultShift(e).label,employeeShiftLabel(e,d,attendanceForEmployeeDate(e.id,d)),scheduledSiteName(e,d),money(baseRate(e.type)),state.faces[e.id]?"Enrolled":"Not enrolled",`<button type="button" class="edit-regular-start">EDIT SHIFT</button> <button class="history-employee" data-id="${e.id}">HISTORY</button> <button class="face-employee" data-id="${e.id}">FACE</button> <button class="delete-employee" data-id="${e.id}">DELETE</button>`]),["ID","Name","Type","Default shift","Today's shift","Today's Site","Base/Day","Face","Action"]);
+ $("employeeTable").innerHTML=table(state.employees.map(e=>[e.id,e.name,window.BigGuysShifts.defaultShift(e).label,employeeShiftLabel(e,d,attendanceForEmployeeDate(e.id,d)),scheduledSiteName(e,d),state.faces[e.id]?"Enrolled":"Not enrolled",`<button type="button" class="edit-regular-start">EDIT SHIFT</button> <button class="history-employee" data-id="${e.id}">HISTORY</button> <button class="face-employee" data-id="${e.id}">FACE</button> <button class="delete-employee" data-id="${e.id}">DELETE</button>`]),["ID","Name","Default shift","Today's shift","Today's Site","Face","Action"]);
  $("employeeTable").querySelectorAll(".edit-regular-start").forEach((button,index)=>{
    const employee=state.employees[index];
    button.onclick=()=>openAdminTimeEditor(employee);
@@ -1165,7 +1169,7 @@ document.querySelectorAll(".delete-employee").forEach(btn=>btn.onclick=()=>delet
  if(!$("thirteenthPay")?.classList.contains("hidden"))renderThirteenth();
  const top=state.employees.map(e=>({name:e.name,sales:state.sales.filter(s=>s.date===d&&s.employeeId===e.id).reduce((t,s)=>t+Number(s.amount||0),0)})).filter(x=>x.sales>0).sort((a,b)=>b.sales-a.sales);
  $("topSalesToday").innerHTML=table(top.slice(0,6).map((x,i)=>[i+1,x.name,money(x.sales)]),["#","Employee","Sales"]);
- const types={full:"Full Time",semi:"Semi Full Time",part:"Part Time"}; const counts={};state.employees.forEach(e=>counts[e.type]=(counts[e.type]||0)+1);$("employeeTypeSummary").innerHTML=table(Object.keys(counts).map(k=>[types[k]||k,counts[k]]),["Type","Count"]);
+ $("employeeTypeSummary").innerHTML=table([["Active employees",state.employees.length],["Scheduled today",state.employees.filter(e=>!!scheduledSiteId(e,d)).length],["Worked today",state.employees.filter(e=>isWorkedAttendance(attendanceForEmployeeDate(e.id,d))).length]],["Status","Count"]);
  $("recentSales").innerHTML=table(state.sales.slice().reverse().slice(0,6).map(s=>[new Date((s.date||d)+"T"+(s.time||"12:00") ).toLocaleTimeString("en-PH",{hour:"numeric",minute:"2-digit"}),s.note||"Carwash",money(s.amount)]),["Time","Service","Amount"]);
  refreshDashboardCharts();refreshRightPanel();if(!$('sales').classList.contains('hidden'))renderSalesPage('daily');if(!$('reports').classList.contains('hidden'))makeReport(currentReportView);
  restoreTableScrollPositions(__scrollPositions);
@@ -1369,7 +1373,7 @@ $("employeeForm").onsubmit=async e=>{
    },'admin');
    const hireDate=$("empHireDate").value||today();
    const id=window.BigGuysCloud?.reserveEmployeeId ? await window.BigGuysCloud.reserveEmployeeId(hireDate) : nextEmployeeId(hireDate);
-   const employee={id,firstName:first,lastName:last,name:`${first} ${last}`.trim(),type:$("empType").value,start:$("empStart").value,shiftId:$("empStart").value,hireDate,siteId:"",weeklySchedules:{},weeklySchedule:{Monday:"",Tuesday:"",Wednesday:"",Thursday:"",Friday:"",Saturday:"",Sunday:""},offDays:[]};
+   const employee={id,firstName:first,lastName:last,name:`${first} ${last}`.trim(),type:"commission",start:$("empStart").value,shiftId:$("empStart").value,hireDate,siteId:"",weeklySchedules:{},weeklySchedule:{Monday:"",Tuesday:"",Wednesday:"",Thursday:"",Friday:"",Saturday:"",Sunday:""},offDays:[]};
    state.employees.push(employee);
    cacheState();
    if(window.BigGuysCloud?.saveEmployee){
@@ -1598,7 +1602,7 @@ function renderPayroll(){
  const worked=rows.reduce((t,r)=>t+r.days,0);
  if($("payrollPeriodLabel"))$("payrollPeriodLabel").textContent=`${month} • ${dates[0]} to ${dates[dates.length-1]}`;
  if($("payrollSummary"))$("payrollSummary").innerHTML=`<div><span>Monthly Payroll</span><b>${money(total)}</b></div><div><span>Employees</span><b>${rows.length}</b></div><div><span>Work / Attendance Days</span><b>${worked}</b></div><div><span>Highest Accumulated</span><b>${money(rows[0]?.accumulated||0)}</b></div>`;
- renderBenefitTable("payrollTable",table(rows.map((r,i)=>[i+1,r.e.name,r.e.type,r.days,money(r.totalSales),money(r.totalCommission),money(r.accumulated)]),["#","Employee","Type","Days Worked","Sales","Commission","Accumulated Pay"]),month);
+ renderBenefitTable("payrollTable",table(rows.map((r,i)=>[i+1,r.e.name,r.days,money(r.totalSales),money(r.totalCommission),money(r.accumulated)]),["#","Employee","Days Worked","Sales","Commission","Accumulated Pay"]),month);
  let running={}; const daily=[];
  dates.forEach(date=>state.employees.forEach(e=>{
    const a=state.attendance.find(x=>String(x.employeeId)===String(e.id)&&x.date===date); if(!isWorkedAttendance(a))return;
@@ -1842,7 +1846,7 @@ function renderEmployeeDtr(id){
  const rate=isWorkedAttendance(todayRecord)?effectiveCommissionRate(e,today(),todayRecord.status):0;
  const commission=isWorkedAttendance(todayRecord)?todaySales*rate:0;
  const totalSalary=rows.reduce((t,a)=>t+pay(e,a.date),0);
- const type=e.type==="full"?"Full Time":e.type==="semi"?"Semi Full Time":"Part Time";
+ const type=payrollBasis(e,today());
  const monthKeys=[...new Set(rows.map(a=>String(a.date||"").slice(0,7)).filter(Boolean))].sort();
  const recentMonth=monthKeys[monthKeys.length-1]||today().slice(0,7);
  const recentMonthRows=rows.filter(a=>String(a.date||"").startsWith(recentMonth));
@@ -1856,7 +1860,7 @@ function renderEmployeeDtr(id){
  }):[];
  box.className="employee-dtr-profile";
  box.innerHTML=`<div class="dtr-employee-header"><div class="dtr-avatar">${(e.name||"?").split(/\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase()}</div><div class="dtr-employee-main"><span class="section-kicker">EMPLOYEE DTR PROFILE</span><h3>${e.name}</h3><p>${e.id} · ${type} · Today's Site: ${scheduledSiteName(e,today())} · Shift: ${employeeShiftLabel(e,today(),todayRecord)}</p></div><button type="button" class="dtr-print" onclick="window.print()">PRINT DTR</button></div>
- <div class="dtr-kpi-grid"><div class="dtr-kpi"><span>TIME IN TODAY</span><b>${todayRecord?.clockIn||"—"}</b><small>${todayRecord?statusBadge(todayRecord.status||"awol"):"No record yet"}</small></div><div class="dtr-kpi"><span>TIME OUT TODAY</span><b>${todayRecord?.clockOut||"—"}</b><small>${todayRecord?.clockOut?dtrHours(todayRecord):"Pending"}</small></div><div class="dtr-kpi"><span>TODAY'S SALES</span><b>${money(todaySales)}</b><small>Commission ${Math.round(rate*100)}%</small></div><div class="dtr-kpi"><span>TOTAL SALES</span><b>${money(totalSales)}</b><small>${rows.length} attendance record${rows.length===1?"":"s"}</small></div><div class="dtr-kpi"><span>TOTAL HOURS</span><b>${(totalMinutes/60).toFixed(2)}</b><small>Completed shifts</small></div><div class="dtr-kpi"><span>TOTAL SALARY</span><b>${money(totalSalary)}</b><small>Higher of minimum pay or commission</small></div><div class="dtr-kpi"><span>TODAY COMMISSION</span><b>${money(commission)}</b><small>${Math.round(rate*100)}% of today's sales</small></div></div>
+ <div class="dtr-kpi-grid"><div class="dtr-kpi"><span>TIME IN TODAY</span><b>${todayRecord?.clockIn||"—"}</b><small>${todayRecord?statusBadge(todayRecord.status||"awol"):"No record yet"}</small></div><div class="dtr-kpi"><span>TIME OUT TODAY</span><b>${todayRecord?.clockOut||"—"}</b><small>${todayRecord?.clockOut?dtrHours(todayRecord):"Pending"}</small></div><div class="dtr-kpi"><span>TODAY'S SALES</span><b>${money(todaySales)}</b><small>Commission ${Math.round(rate*100)}%</small></div><div class="dtr-kpi"><span>TOTAL SALES</span><b>${money(totalSales)}</b><small>${rows.length} attendance record${rows.length===1?"":"s"}</small></div><div class="dtr-kpi"><span>TOTAL HOURS</span><b>${(totalMinutes/60).toFixed(2)}</b><small>Completed shifts</small></div><div class="dtr-kpi"><span>TOTAL SALARY</span><b>${money(totalSalary)}</b><small>Historical minimum through Dec 28; commission thereafter</small></div><div class="dtr-kpi"><span>TODAY COMMISSION</span><b>${money(commission)}</b><small>${Math.round(rate*100)}% of today's sales</small></div></div>
  <div class="dtr-recent-month"><span class="section-kicker">RECENT MONTH</span><strong>${recentLabel}</strong><span class="muted">Showing the latest month with DTR records for this employee.</span></div>
  <div class="dtr-table-wrap">${history.length?table(history,["DATE","SCHEDULED SITE","ACTUAL SITE","SHIFT","TIME IN","TIME OUT","SALES","COMMISSION %","COMMISSION","STATUS"]):'<p class="muted dtr-no-records">No DTR history for this employee yet.</p>'}</div>`;
 }
@@ -2017,9 +2021,9 @@ function renderMonthlyEmployeeSales(date,mode){
    const dates=[...new Set(state.attendance.filter(a=>String(a.employeeId)===String(e.id)&&String(a.date||'').startsWith(month)).map(a=>a.date))];
    const commission=dates.reduce((t,d)=>t+state.sales.filter(s=>String(s.employeeId)===String(e.id)&&s.date===d).reduce((z,s)=>{const a=state.attendance.find(x=>String(x.employeeId)===String(e.id)&&x.date===d);return z+(a&&isWorkedAttendance(a)?Number(s.amount||0)*effectiveCommissionRate(e,s.date,a.status):0)},0),0);
    const payroll=dates.reduce((t,d)=>t+pay(e,d),0);
-   return[e.name,e.type,money(sales),money(expenses),money(remitted),money(commission),money(payroll)]
- }).filter(r=>Number(String(r[2]).replace(/[^0-9.-]/g,''))>0||Number(String(r[4]).replace(/[^0-9.-]/g,''))>0||Number(String(r[6]).replace(/[^0-9.-]/g,''))>0).sort((a,b)=>Number(String(b[2]).replace(/[^0-9.-]/g,''))-Number(String(a[2]).replace(/[^0-9.-]/g,'')));
- $("reportMonthlyEmployees").innerHTML=rows.length?table(rows,["Employee","Type","Accumulated Sales","Expenses","Total Remitted","Commission","Payroll"]):'<p class="muted">No employee sales for this period.</p>';
+   return[e.name,money(sales),money(expenses),money(remitted),money(commission),money(payroll)]
+ }).filter(r=>Number(String(r[1]).replace(/[^0-9.-]/g,''))>0||Number(String(r[3]).replace(/[^0-9.-]/g,''))>0||Number(String(r[5]).replace(/[^0-9.-]/g,''))>0).sort((a,b)=>Number(String(b[1]).replace(/[^0-9.-]/g,''))-Number(String(a[1]).replace(/[^0-9.-]/g,'')));
+ $("reportMonthlyEmployees").innerHTML=rows.length?table(rows,["Employee","Accumulated Sales","Expenses","Total Remitted","Commission","Payroll"]):'<p class="muted">No employee sales for this period.</p>';
 }
 function renderExpenseList(date){return;}
 function renderBusinessSummary(){

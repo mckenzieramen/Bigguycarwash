@@ -39,7 +39,7 @@ test('normalization preserves site fields, freezes each work shift and validates
 test('admin uses one assignment per employee and day; shift is not selectable on kiosk',()=>{
  const admin=read('admin.js'),html=read('admin.html'),kiosk=read('index.html'),app=read('app.js');
  assert.match(html,/<select id="empStart" required><option value="08:00">8:00 AM – 6:00 PM<\/option><option value="09:00">9:00 AM – 7:00 PM/);
- assert.match(html,/Full Time — ₱250\/day/);
+ assert.doesNotMatch(html,/id="empType"|Full Time — ₱250\/day/);
  assert.match(admin,/data-roster-employee=/);
  assert.match(admin,/A person can only be scheduled once per day/);
  assert.match(kiosk,/id="employeeDutyShift"/);

@@ -202,3 +202,17 @@ test('uniform patch performs exactly one targeted transaction, preserves history
  anonymous=true;await assert.rejects(api.saveUniformStatusPatch('a1','missing','complete'),/Admin authentication/);
  assert.match(cloudSrc,/delete record.equipmentDailyChecks/);assert.match(cloudSrc,/delete record.uniformStatus/);
 });
+
+test('commission-only policy removes employment-type minimum for new dates without changing historical payroll',()=>{
+ const days=['2026-12-28','2026-12-29'];
+ const state={attendance:days.flatMap(date=>['full','semi','part'].map(employeeId=>({employeeId,date,clockIn:'08:00',status:'ontime'}))),sales:days.flatMap(date=>['full','semi','part'].map(employeeId=>({employeeId,date,amount:100})))};
+ const ctx={state,previousDayPenaltyApplies:()=>false,effectiveCommissionRate:(_e,_d,s)=>s==='late'?.35:.40};
+ vm.runInNewContext(src.slice(src.indexOf('const COMMISSION_ONLY_FROM='),src.indexOf('function statusBadge(')),ctx);
+ for(const [type,old] of [['full',250],['semi',200],['part',150]]){
+   assert.equal(ctx.pay({id:type,type},days[0]),old);
+   assert.equal(ctx.pay({id:type,type},days[1]),40);
+ }
+ state.attendance.find(a=>a.employeeId==='full'&&a.date===days[1]).status='late';
+ assert.equal(ctx.pay({id:'full',type:'full'},days[1]),35);
+ assert.doesNotMatch(html,/id="empType"/);
+});
